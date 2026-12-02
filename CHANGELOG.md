@@ -1,4 +1,9 @@
-# Better Splice 1.2.13
+# Better Splice 1.2.14
+
+- Durante a reprodução, a forma de onda na lista de samples e no player inferior é gerada a partir da própria prévia de áudio.
+- A reprodução pode começar enquanto o desenho da forma de onda é preparado.
+
+## 1.2.13
 
 - A busca de samples permite combinar instrumentos, gêneros, tonalidade, BPM exato ou por faixa, loops, one-shots e tags.
 - Os filtros valem para toda a consulta e são mantidos ao trocar de página.

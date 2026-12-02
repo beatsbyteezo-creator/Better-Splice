@@ -10,6 +10,7 @@ let playerSamples = [];
 let playerPack;
 let playingSample;
 let peaks = [];
+let waveDuration = 0;
 let downloadTimer;
 let activeDownload;
 let searchTerm = '';
@@ -26,6 +27,7 @@ const seenPacks = new Set();
 let shelvesRequest = 0;
 let previewWarmTimer;
 const waveSeries = new Map();
+const previewWaves = new Map();
 const waveShapes = new WeakMap();
 let waveFrame;
 let paintedRow;
@@ -522,9 +524,11 @@ const visibleWaves = new IntersectionObserver(entries => {
     visibleWaves.unobserve(canvas);
     loadWave(canvas.dataset.id).then(values => {
       canvas.waveValues = values;
-      drawWave(canvas,values,0);
       if (canvas.dataset.id === playingSample?.id) paintPlayerWave();
-    }).catch(() => canvas.replaceWith(item('small','Forma de onda indisponível','muted')));
+      else drawWave(canvas,canvas.previewWaveValues || values,0);
+    }).catch(() => {
+      if (canvas.dataset.id !== playingSample?.id && !canvas.previewWaveValues) drawWave(canvas,[],0);
+    });
   }
 });
 function loadWave(id) {
@@ -533,6 +537,34 @@ function loadWave(id) {
   if (waveSeries.size >= 160) waveSeries.delete(waveSeries.keys().next().value);
   waveSeries.set(id,pending);
   pending.catch(() => { if (waveSeries.get(id) === pending) waveSeries.delete(id); });
+  return pending;
+}
+async function decodeWave(bytes) {
+  const decoder = new OfflineAudioContext(1,1,12000);
+  const decoded = await decoder.decodeAudioData(bytes);
+  const channels = Array.from({length:decoded.numberOfChannels},(_,index) => decoded.getChannelData(index));
+  const bins = Math.min(1024,decoded.length);
+  const values = Array.from({length:bins},(_,index) => {
+    const start = Math.floor(index * decoded.length / bins);
+    const end = Math.floor((index + 1) * decoded.length / bins);
+    let peak = 0;
+    for (const channel of channels) {
+      for (let i = start; i < end; i++) peak = Math.max(peak,Math.abs(channel[i]));
+    }
+    return peak;
+  });
+  const max = Math.max(...values) || 1;
+  return {values:values.map(value => value / max),duration:decoded.duration};
+}
+function loadPreviewWave(url) {
+  if (previewWaves.has(url)) return previewWaves.get(url);
+  const pending = fetch(url).then(response => {
+    if (!response.ok) throw new Error('Prévia indisponível.');
+    return response.arrayBuffer();
+  }).then(decodeWave);
+  if (previewWaves.size >= 24) previewWaves.delete(previewWaves.keys().next().value);
+  previewWaves.set(url,pending);
+  pending.catch(() => { if (previewWaves.get(url) === pending) previewWaves.delete(url); });
   return pending;
 }
 function drawWave(canvas, values, progress) {
@@ -603,23 +635,33 @@ function drawWave(canvas, values, progress) {
     }
   }
 }
+function playerDuration() {
+  if (waveDuration) return waveDuration;
+  return Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : (playingSample?.duration || 0) / 1000;
+}
 function paintPlayerWave() {
   if (dock.classList.contains('hidden')) return;
-  const duration = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : (playingSample?.duration || 0) / 1000;
-  const progress = duration ? Math.min(1,audio.currentTime / duration) : 0;
+  const duration = playerDuration();
+  const elapsed = duration ? Math.min(audio.currentTime,duration) : audio.currentTime;
+  const progress = duration ? elapsed / duration : 0;
   drawWave(playerWave,peaks,progress);
   const scope = activeView === 'details' ? $('#details') : $('#search-results');
   const row = playingSample && scope.querySelector('canvas[data-id="' + CSS.escape(playingSample.id) + '"]');
-  if (paintedRow && paintedRow !== row) drawWave(paintedRow,paintedRow.waveValues || [],0);
-  if (row) drawWave(row,row.waveValues || peaks,progress);
+  if (paintedRow?.isConnected && paintedRow !== row) {
+    drawWave(paintedRow,paintedRow.previewWaveValues || paintedRow.waveValues || [],0);
+  }
+  if (row) {
+    if (peaks.length) row.previewWaveValues = peaks;
+    drawWave(row,peaks,progress);
+  }
   paintedRow = row;
   const time = seconds => Math.floor(seconds / 60) + ':' + String(Math.floor(seconds % 60)).padStart(2,'0') +
     (duration > 0 && duration < 10 ? ',' + Math.floor((seconds % 1) * 10) : '');
-  $('#bottom-player-time').textContent = time(audio.currentTime) + ' / ' + time(duration);
-  playerWave.setAttribute('aria-valuenow',String(Math.round(progress * 100)));
-  const index = playerSamples.findIndex(sample => sample.id === playingSample?.id);
-  $('#bottom-player-previous').disabled = index <= 0;
-  $('#bottom-player-next').disabled = index < 0 || index >= playerSamples.length - 1;
+  const clock = $('#bottom-player-time');
+  const label = time(elapsed) + ' / ' + time(duration);
+  if (clock.textContent !== label) clock.textContent = label;
+  const position = String(Math.round(progress * 100));
+  if (playerWave.getAttribute('aria-valuenow') !== position) playerWave.setAttribute('aria-valuenow',position);
 }
 function advanceWave() {
   waveFrame = null;
@@ -638,10 +680,14 @@ function attemptPlay() {
 function playSample(sample, pack, queue) {
   const url = new URL('/api/preview?id=' + encodeURIComponent(sample.id),location.href).href;
   if (audio.src === url && !audio.paused) { audio.pause(); return; }
+  const samePreview = !sample.packPreview && audio.src === url && playingSample?.id === sample.id;
   resetPackAudio();
   if (queue) playerSamples = queue;
   playerPack = pack;
   playingSample = sample;
+  const index = playerSamples.findIndex(entry => entry.id === sample.id);
+  $('#bottom-player-previous').disabled = index <= 0;
+  $('#bottom-player-next').disabled = index < 0 || index >= playerSamples.length - 1;
   $('#bottom-player-title').textContent = sample.name;
   $('#bottom-player-subtitle').textContent = sample.packPreview ? 'Prévia do pack · ' + pack.maker : sample.packName || pack.name;
   const image = $('#bottom-player-cover');
@@ -650,14 +696,23 @@ function playSample(sample, pack, queue) {
   if (pack.image) image.src = pack.image;
   dock.classList.remove('hidden');
   document.body.classList.add('player-active');
+  if (!samePreview) {
+    peaks = [];
+    waveDuration = 0;
+  }
   if (!sample.packPreview && audio.src !== url) audio.src = url;
-  peaks = [];
   paintPlayerWave();
-  if (sample.waveform) loadWave(sample.id).then(values => {
-    if (playingSample === sample) { peaks = values; paintPlayerWave(); }
-  }).catch(() => {});
   if (sample.packPreview) loadPackAudio(sample);
-  else attemptPlay();
+  else {
+    attemptPlay();
+    loadPreviewWave(url).then(wave => {
+      if (playingSample === sample && audio.src === url) {
+        peaks = wave.values;
+        waveDuration = wave.duration;
+        paintPlayerWave();
+      }
+    }).catch(() => {});
+  }
 }
 let packRequest;
 let packObjectUrl;
@@ -699,22 +754,10 @@ async function loadPackAudio(sample) {
     packObjectUrl = URL.createObjectURL(file);
     audio.src = packObjectUrl;
     attemptPlay();
-    const decoder = new OfflineAudioContext(1,1,12000);
-    const decoded = await decoder.decodeAudioData(await file.arrayBuffer());
+    const wave = await decodeWave(await file.arrayBuffer());
     if (request.signal.aborted || playingSample !== sample) return;
-    const channels = Array.from({length:decoded.numberOfChannels},(_,index) => decoded.getChannelData(index));
-    const bins = Math.min(1024,decoded.length);
-    const values = Array.from({length:bins},(_,index) => {
-      const start = Math.floor(index * decoded.length / bins);
-      const end = Math.floor((index + 1) * decoded.length / bins);
-      let peak = 0;
-      for (const channel of channels) {
-        for (let i = start; i < end; i++) peak = Math.max(peak,Math.abs(channel[i]));
-      }
-      return peak;
-    });
-    const max = Math.max(...values) || 1;
-    peaks = values.map(value => value / max);
+    peaks = wave.values;
+    waveDuration = wave.duration;
     paintPlayerWave();
   } catch {
     if (!request.signal.aborted && !packObjectUrl) {
@@ -781,25 +824,25 @@ volume.onchange = () => {
 updateVolume();
 function seek(seconds) {
   if (!Number.isFinite(audio.duration)) return;
-  audio.currentTime = Math.max(0,Math.min(audio.duration,seconds));
+  audio.currentTime = Math.max(0,Math.min(audio.duration,playerDuration(),seconds));
   paintPlayerWave();
 }
 playerWave.onclick = event => {
   const rect = playerWave.getBoundingClientRect();
-  seek((event.clientX - rect.left) / rect.width * audio.duration);
+  seek((event.clientX - rect.left) / rect.width * playerDuration());
 };
 playerWave.onkeydown = event => {
-  const positions = {ArrowLeft:audio.currentTime - 2,ArrowRight:audio.currentTime + 2,Home:0,End:audio.duration};
+  const positions = {ArrowLeft:audio.currentTime - 2,ArrowRight:audio.currentTime + 2,Home:0,End:playerDuration()};
   if (!Object.hasOwn(positions,event.key)) return;
   event.preventDefault();
   seek(positions[event.key]);
 };
 new ResizeObserver(paintPlayerWave).observe(playerWave);
-for (const event of ['timeupdate','loadedmetadata','emptied']) audio.addEventListener(event,paintPlayerWave);
+for (const event of ['timeupdate','loadedmetadata','emptied','seeking','seeked']) audio.addEventListener(event,paintPlayerWave);
 audio.addEventListener('playing',() => {
   if (waveFrame === undefined || waveFrame === null) advanceWave();
 });
-for (const event of ['pause','ended','error']) audio.addEventListener(event,() => {
+for (const event of ['pause','ended','error','waiting']) audio.addEventListener(event,() => {
   if (waveFrame) cancelAnimationFrame(waveFrame);
   waveFrame = null;
   paintPlayerWave();
@@ -852,7 +895,9 @@ function fileRow(sample, pack, queue) {
   wave.dataset.id = sample.id;
   wave.setAttribute('aria-label','Forma de onda de ' + sample.name);
   const waveWrap = item('div','','sample-waveform-wrap');
-  if (sample.waveform) { waveWrap.append(wave); visibleWaves.observe(wave); }
+  if (sample.waveform || sample.hasPreview) waveWrap.append(wave);
+  if (sample.waveform) visibleWaves.observe(wave);
+  if (playingSample?.id === sample.id) queueMicrotask(paintPlayerWave);
   const title = item('div','','sample-content');
   const metadata = item('div','','sample-details');
   for (const label of [sample.category,sample.bpm && sample.bpm + ' BPM',sample.tonality || sample.key,sample.duration && (sample.duration / 1000).toFixed(2) + ' s'].filter(Boolean)) {
