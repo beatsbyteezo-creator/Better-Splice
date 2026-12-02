@@ -56,7 +56,7 @@ function parsePage(html, page, pageLimit) {
 
 function spliceFetch(url, authenticated = false, timeout = 18000) {
   const options = { redirect:'error', signal:AbortSignal.timeout(timeout) };
-  return authenticated && signedInFetch ? signedInFetch(url,{...options,credentials:'include'}) : fetch(url,options);
+  return authenticated && signedInFetch ? signedInFetch(url,{...options,credentials:'include',cache:'no-store'}) : fetch(url,options);
 }
 
 async function refreshSpliceAccess() {

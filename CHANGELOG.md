@@ -1,4 +1,10 @@
-# Better Splice 1.2.0
+# Better Splice 1.2.1
+
+- O catálogo atualiza a busca assim que o login no Splice é detectado.
+- A sessão recém-conectada é verificada novamente para habilitar as páginas disponíveis.
+- O app diferencia conta conectada de paginação ampliada.
+
+## 1.2.0
 
 - Primeira distribuição pública para Windows x64.
 - Atualizador integrado com notas da versão, progresso e reinício após a instalação.

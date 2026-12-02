@@ -83,14 +83,31 @@ async function readProfilePhoto() {
   finally { clearTimeout(timeout); if (!reader.isDestroyed()) reader.destroy(); }
 }
 
-function refreshAccount() {
-  if (accountRefresh) return accountRefresh;
+async function refreshAccount(confirmedLogin = false) {
+  if (accountRefresh) {
+    if (!confirmedLogin) return accountRefresh;
+    await accountRefresh.catch(() => {});
+  }
   accountRefresh = (async () => {
     const access = await backend.refreshSpliceAccess();
-    const avatar = access.packs || access.samples ? await readProfilePhoto() : null;
-    return { ...access, avatar };
+    const signedIn = confirmedLogin || access.packs || access.samples;
+    const avatar = signedIn ? await readProfilePhoto() : null;
+    return { ...access, signedIn, avatar };
   })().finally(() => { accountRefresh = null; });
   return accountRefresh;
+}
+
+function hasSpliceAccountOnPage() {
+  if (!/^\/sounds(?:\/|$)/.test(location.pathname)) return false;
+  const account = document.querySelector([
+    'header [aria-label*="account" i]', 'nav [aria-label*="profile" i]',
+    '[data-qa*="user-menu" i]', '[data-testid*="profile-avatar" i]',
+    'header [class*="avatar" i]', 'nav [class*="avatar" i]'
+  ].join(','));
+  if (account && account.getClientRects().length) return true;
+  const credits = /^\s*\d[\d,.]*\s+credits?\s*$/i;
+  return [...document.querySelectorAll('span,a,button')].some(node =>
+    !node.childElementCount && credits.test(node.textContent) && node.getClientRects().length);
 }
 
 function welcomeFile() {
@@ -112,6 +129,35 @@ function openSpliceSignIn() {
     webPreferences:{partition:splicePartition,sandbox:true,contextIsolation:true,nodeIntegration:false}
   });
   signInWindow = popup;
+  let confirmedLogin = false;
+  let poll;
+  let accountCheck = 0;
+  async function checkSignedIn(attempt = 0, generation = ++accountCheck) {
+    if (popup.isDestroyed() || generation !== accountCheck) return;
+    const current = URL.parse(popup.webContents.getURL());
+    if (!current || current.origin !== 'https://splice.com' || !/^\/sounds(?:\/|$)/.test(current.pathname)) return;
+    try {
+      const found = await popup.webContents.executeJavaScript('(' + hasSpliceAccountOnPage.toString() + ')()');
+      if (popup.isDestroyed() || generation !== accountCheck) return;
+      if (found) {
+        confirmedLogin = true;
+        await catalogSession.cookies.flushStore().catch(() => {});
+        if (!popup.isDestroyed()) popup.close();
+        return;
+      }
+    } catch { /* The page may still be navigating. */ }
+    if (attempt < 28 && !popup.isDestroyed() && generation === accountCheck) {
+      poll = setTimeout(() => checkSignedIn(attempt + 1,generation),350);
+    }
+  }
+  function checkNewPage() {
+    clearTimeout(poll);
+    void checkSignedIn();
+  }
+  popup.webContents.on('did-finish-load',checkNewPage);
+  popup.webContents.on('did-navigate-in-page',(_,url,isMainFrame) => {
+    if (isMainFrame) checkNewPage();
+  });
   for (const event of ['will-navigate','will-redirect']) {
     popup.webContents.on(event, (navigation,url) => {
       if (!allowSignIn(url)) navigation.preventDefault();
@@ -131,8 +177,10 @@ function openSpliceSignIn() {
   });
   return new Promise(resolve => {
     popup.once('closed', () => {
+      clearTimeout(poll);
+      accountCheck++;
       signInWindow = undefined;
-      resolve(refreshAccount());
+      resolve(refreshAccount(confirmedLogin));
     });
   });
 }
@@ -173,7 +221,7 @@ if (!app.requestSingleInstanceLock()) {
     });
     for (const [channel,action] of [
       ['open-splice-sign-in',openSpliceSignIn],
-      ['refresh-splice-access',refreshAccount],
+      ['refresh-splice-access',() => refreshAccount()],
       ['update-state',() => updater.state()],
       ['start-update',() => updater.start()],
       ['reveal-download',async (event,id) => shell.showItemInFolder(await backend.historyFile(id))],

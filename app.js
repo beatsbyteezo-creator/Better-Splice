@@ -760,7 +760,7 @@ async function applySpliceAccess(access, announce) {
   if (access.packs) expanded.push('packs');
   if (access.samples) expanded.push('samples');
   const avatar = $('#splice-avatar');
-  const connected = expanded.length || Boolean(access.avatar);
+  const connected = Boolean(access.signedIn || expanded.length || access.avatar);
   $('#splice-account-label').textContent = connected ? 'Minha conta' : 'Entrar no Splice';
   avatar.hidden = !access.avatar;
   $('#splice-account-icon').hidden = Boolean(access.avatar);
@@ -770,11 +770,12 @@ async function applySpliceAccess(access, announce) {
   if ((connected || announce) && activeView === 'library') await runSearch();
   if (announce) notice(expanded.length
     ? 'Paginação ampliada para ' + expanded.join(' e ') + '.'
-    : 'Catálogo atualizado. Use Próxima se o Splice liberar mais páginas para a busca atual.');
+    : connected ? 'Conta conectada. O Splice ainda não retornou páginas extras nesta consulta.'
+      : 'A sessão ainda não foi confirmada. Você pode tentar entrar novamente.');
 }
 accountButton.onclick = async () => {
   accountButton.disabled = true;
-  notice('Entre na página oficial do Splice e feche a janela de login para atualizar o catálogo.');
+  notice('Entre na página oficial do Splice. O catálogo será atualizado assim que a sessão for detectada.');
   try { await applySpliceAccess(await window.betterSplice.openSpliceSignIn(),true); }
   catch (error) { notice(error.message); }
   finally { accountButton.disabled = false; }
