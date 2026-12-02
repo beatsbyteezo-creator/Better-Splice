@@ -1,4 +1,8 @@
-# Better Splice 1.2.10
+# Better Splice 1.2.11
+
+- A barra de rolagem dos menus de filtro ficou mais fina e acompanha as cores dos temas claro e escuro.
+
+## 1.2.10
 
 - Os menus dos filtros de cada pack agora usam o fundo, o texto e o destaque do tema claro ou escuro do app.
 

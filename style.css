@@ -182,6 +182,8 @@ body.studio[data-theme="dark"] { background:radial-gradient(ellipse at 64% -35%,
     background: var(--studio-surface);
     color: var(--studio-menu-text);
     box-shadow: 0 10px 28px #0003;
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in srgb, var(--studio-muted) 65%, var(--studio-surface)) var(--studio-surface);
   }
   .pack-filter-field option {
     padding: 7px 10px;
