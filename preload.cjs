@@ -11,6 +11,9 @@ contextBridge.exposeInMainWorld('betterSplice', {
   updateState: () => ipcRenderer.invoke('update-state'),
   startUpdate: () => ipcRenderer.invoke('start-update'),
   windowCommand: command => ipcRenderer.invoke('window-command',command),
+  onWindowAudioPause: callback => {
+    if (typeof callback === 'function') ipcRenderer.on('pause-window-audio',() => callback());
+  },
   onWindowMaximized: callback => {
     if (typeof callback === 'function') ipcRenderer.on('window-maximized',(_,maximized) => callback(maximized));
   },

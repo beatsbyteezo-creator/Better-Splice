@@ -3288,3 +3288,31 @@ body[data-theme="light"] .social-close { border-color: #3027441b; color: #292435
   .app-update-notes { padding-block: 11px; }
   .app-update-actions { padding-block: 12px 15px; }
 }
+
+.catalog-pack-preview {
+  position: absolute;
+  z-index: 2;
+  inset: 50% auto auto 50%;
+  translate: -50% -50%;
+  display: grid;
+  place-items: center;
+  width: 48px;
+  aspect-ratio: 1;
+  padding: 0;
+  border: 1px solid #ffffff38;
+  border-radius: 50%;
+  background: #13191bbc;
+  color: #fff;
+  backdrop-filter: blur(8px);
+  box-shadow: 0 5px 18px #0005;
+  transition: scale 160ms ease, background 160ms ease;
+}
+.catalog-pack-preview:hover, .catalog-pack-preview:focus-visible {
+  scale: 1.1;
+  background: #263e42ed;
+}
+@media (hover: hover) {
+  .catalog-pack-preview:not([aria-pressed="true"]) { opacity: 0; transition: opacity 160ms ease, scale 160ms ease, background 160ms ease; }
+  .catalog-card:hover .catalog-pack-preview, .catalog-card:focus-within .catalog-pack-preview { opacity: 1; }
+}
+.studio-shelf-controls button:disabled { opacity: .35; cursor: default; }

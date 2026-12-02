@@ -1,4 +1,11 @@
-# Better Splice 1.2.4
+# Better Splice 1.2.5
+
+- Setas independentes e rolagem suave nas prateleiras de destaques e lançamentos.
+- Prévia na capa dos packs que têm áudio de demonstração. O player aparece ao dar play e a prévia para ao entrar no pack.
+- A reprodução pausa quando a janela é minimizada ou recolhida para a bandeja.
+- Busca, paginação, atualização e retorno dos detalhes preservam o contexto durante a navegação.
+
+## 1.2.4
 
 - Atualizações confirmadas abrem em uma janela central obrigatória com o fundo desfocado.
 - Controles discretos da Lucide e barra de título integrada ao fundo do app.

@@ -21,6 +21,7 @@ const cache = new Map();
 const samples = new Map();
 const previewCache = new Map();
 const samplePreviewPattern = /^\/audio_samples\/[a-f0-9]{64}(?:-scrambled)?\/[a-f0-9]{64}\.mp3$/i;
+const packPreviewPattern = /^https:\/\/s3-us-west-1\.amazonaws\.com\/spliceblob\.splice\.com\/sample_pack_demos\/[a-f0-9-]+\/demo\.mp3$/i;
 const wavePattern = /^https:\/\/(?:spliceblob\.splice\.com\/|s3-us-west-1\.amazonaws\.com\/spliceblob\.splice\.com\/)audio_samples\/[a-f0-9]{64}\.wv\.json$/i;
 const types = { '/': ['index.html','text/html'], '/app.js': ['app.js','text/javascript'], '/notification.js': ['notification.js','text/javascript'], '/style.css': ['style.css','text/css'], '/wavs-ui.css': ['wavs-ui.css','text/css'], '/assets/better-splice.png': ['assets/better-splice.png','image/png'] };
 types['/update-ui.js'] = ['update-ui.js','text/javascript'];
@@ -44,10 +45,11 @@ function parsePage(html, page, pageLimit) {
     const packs = result.items.filter(item => item.asset_type_slug === 'pack').map(item => {
       const files = item.files || [];
       const cover = files.find(file => file.asset_file_type_slug === 'cover_image' && file.url?.startsWith('https://splice-res.cloudinary.com/'));
+      const preview = files.find(file => ['demo_mp3','preview_mp3'].includes(file.asset_file_type_slug) && packPreviewPattern.test(file.url));
       const slugs = [item.provider?.permalink_slug, item.permalink_slug];
       return {
         id: item.uuid, name: item.name, maker: item.provider?.name || '', genre: item.main_genre || '',
-        image: cover?.url || '',
+        image: cover?.url || '', preview:preview?.url || '',
         official: slugs.every(slug => typeof slug === 'string' && /^[\w-]+$/.test(slug)) ? origin + '/sounds/packs/' + slugs.join('/') : origin + '/sounds/search/packs'
       };
     });

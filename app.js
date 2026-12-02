@@ -14,6 +14,8 @@ let downloadTimer;
 let activeDownload;
 let searchTerm = '';
 let searchMode = 'samples';
+let samplePage = 1;
+let catalogKey;
 let activeView = 'library';
 let activeSidebar = 'home';
 let packReturn;
@@ -122,6 +124,7 @@ async function api(route, options) {
 }
 function show(name, active) {
   const sequence = ++request;
+  finishLoading($('#status'));
   clearTimeout(previewWarmTimer);
   activeView = name;
   activeSidebar = active;
@@ -222,6 +225,14 @@ function card(pack) {
   const media = item('span','','catalog-media');
   media.append(cover(pack,'catalog-cover'));
   target.append(media);
+  const shell = item('div','','catalog-media-shell');
+  shell.append(target);
+  if (pack.preview) {
+    const preview = button('▶',() => playPackPreview(pack),'catalog-pack-preview');
+    preview.dataset.packPreview = pack.id;
+    preview.setAttribute('aria-label','Ouvir prévia do pack ' + pack.name);
+    shell.append(preview);
+  }
   const details = button('',() => openPack(pack),'catalog-open catalog-card-body');
   details.append(item('span',pack.name,'catalog-pack-title'));
   if (pack.genre) {
@@ -229,7 +240,7 @@ function card(pack) {
     genres.append(item('span',pack.genre));
     details.append(genres);
   }
-  result.append(target,favoriteButton('pack',pack),details,item('div',pack.maker,'catalog-card-footer'));
+  result.append(shell,favoriteButton('pack',pack),details,item('div',pack.maker,'catalog-card-footer'));
   return result;
 }
 function render(refresh) {
@@ -237,7 +248,7 @@ function render(refresh) {
   $('#grid').replaceChildren(...entries.map(card));
   const featured = current.page === 1 && !$('#genre').value && !searchTerm && !$('#sort').value;
   $('#featured').hidden = !featured;
-  $('#shelf').replaceChildren(...(featured ? entries.slice(0,7).map(card) : []));
+  fillShelf('shelf',featured ? entries.slice(0,14) : []);
   if (featured) loadRecentShelf(refresh);
   else $('#new-shelf').hidden = true;
   $('#status').textContent = entries.length + ' nesta página · ' + number.format(current.total) + ' packs no Splice' +
@@ -249,35 +260,47 @@ async function loadRecentShelf(refresh = false) {
   try {
     const result = await api('packs?' + new URLSearchParams({page:1,sort:'recency',refresh:Number(refresh)}));
     if (navigation !== request || attempt !== shelvesRequest) return;
-    $('#new-list').replaceChildren(...result.packs.slice(0,12).map(card));
+    fillShelf('new-list',result.packs.slice(0,14));
     $('#new-shelf').hidden = !result.packs.length;
   } catch {
     if (navigation === request && !$('#new-list').children.length) $('#new-shelf').hidden = true;
   }
 }
 function showError(message, retry) {
-  $('#status').replaceChildren(item('span',message),button('Tentar novamente',retry,'destination-button'));
+  const status = $('#status');
+  status.replaceChildren(item('span',message),button('Tentar novamente',retry,'destination-button'));
+  status.scrollIntoView({block:'nearest'});
 }
 async function openPage(page, refresh = false) {
   const id = ++request;
+  const genre = $('#genre').value;
+  const sort = $('#sort').value;
+  const key = JSON.stringify([searchTerm,genre,sort]);
+  const sameCatalog = catalogKey === key && Boolean(current);
   $('#grid').hidden = false;
+  if (!sameCatalog) $('#grid').replaceChildren();
   const results = $('#search-results');
   for (const wave of results.querySelectorAll('canvas')) visibleWaves.unobserve(wave);
   results.replaceChildren();
   results.hidden = true;
   $('#controls').hidden = false;
-  $('#catalog-pagination').hidden = true;
-  $('#results-title').textContent = $('#sort').value === 'recency' ? 'Packs recentes' : 'Catálogo de packs';
-  if (searchTerm || $('#sort').value || $('#genre').value || page > 1) $('#new-shelf').hidden = true;
+  $('#catalog-pagination').hidden = !sameCatalog || current.pages <= 1;
+  $('#results-title').textContent = searchTerm ? 'Resultados de packs' : sort === 'recency' ? 'Packs recentes' : 'Catálogo de packs';
+  if (searchTerm || sort || genre || page > 1) {
+    $('#new-shelf').hidden = true;
+    $('#featured').hidden = true;
+  }
   loading($('#status'),'Carregando página ' + page + '…');
   $('#library').classList.add('page-loading');
   try {
-    const data = await api('packs?' + new URLSearchParams({page,genre:$('#genre').value,q:searchTerm,sort:$('#sort').value,refresh:Number(refresh)}));
+    const data = await api('packs?' + new URLSearchParams({page,genre,q:searchTerm,sort,refresh:Number(refresh)}));
     if (id !== request) return;
     current = data;
+    catalogKey = key;
     for (const pack of data.packs) seenPacks.add(pack.id);
     renderPagination($('#catalog-pagination'),data.page,data.pages,openPage);
     render(refresh);
+    if (!data.packs.length) $('#grid').replaceChildren(item('p','Nenhum pack encontrado para esta busca.','muted'));
     $('.shell').scrollTop = 0;
   } catch (error) {
     if (id === request) showError(error.message,() => openPage(page,true));
@@ -301,6 +324,7 @@ async function runSearch(page = 1, refresh = false) {
   $('#results-title').textContent = 'Resultados de samples';
   results.hidden = false;
   if (results.dataset.query !== key) {
+    samplePage = 1;
     for (const wave of results.querySelectorAll('canvas')) visibleWaves.unobserve(wave);
     results.replaceChildren();
   }
@@ -319,17 +343,15 @@ async function runSearch(page = 1, refresh = false) {
     for (const wave of results.querySelectorAll('canvas')) visibleWaves.unobserve(wave);
     results.replaceChildren(list);
     results.dataset.query = key;
-    const report = expanded => {
-      $('#status').textContent = number.format(data.total) + ' resultados no Splice · ' + data.files.length +
-        (expanded ? ' nesta página' : ' na página pública');
-    };
+    samplePage = page;
+    $('#status').textContent = number.format(data.total) + ' resultados no Splice · ' + data.files.length + ' nesta página';
     function paginate(pages) {
       official.remove();
       const pagination = item('nav','','pagination');
       pagination.setAttribute('aria-label','Paginação dos resultados de samples');
       results.append(renderPagination(pagination,page,pages,runSearch));
     }
-    report(data.expanded);
+    if (!data.files.length) list.append(item('p','Nenhum sample encontrado. Tente outro termo.','muted'));
     if (data.expanded && data.pages > 1) paginate(data.pages);
     else if (data.total > data.files.length) {
       results.append(official);
@@ -337,7 +359,6 @@ async function runSearch(page = 1, refresh = false) {
       params.set('page','2');
       api('search-samples?' + params).then(next => {
         if (id === request && next.files.some(sample => !ids.has(sample.id))) {
-          report(true);
           paginate(next.pages);
         }
       }).catch(() => {});
@@ -460,13 +481,13 @@ function attemptPlay() {
   });
 }
 function playSample(sample, pack, queue) {
-  const url = new URL('/api/preview?id=' + encodeURIComponent(sample.id),location.href).href;
+  const url = sample.packPreview || new URL('/api/preview?id=' + encodeURIComponent(sample.id),location.href).href;
   if (audio.src === url && !audio.paused) { audio.pause(); return; }
   if (queue) playerSamples = queue;
   playerPack = pack;
   playingSample = sample;
   $('#bottom-player-title').textContent = sample.name;
-  $('#bottom-player-subtitle').textContent = sample.packName || pack.name;
+  $('#bottom-player-subtitle').textContent = sample.packPreview ? 'Prévia do pack · ' + pack.maker : sample.packName || pack.name;
   const image = $('#bottom-player-cover');
   image.classList.toggle('hidden',!pack.image);
   $('#bottom-player-cover-fallback').classList.toggle('hidden',Boolean(pack.image));
@@ -481,6 +502,24 @@ function playSample(sample, pack, queue) {
   }).catch(() => {});
   attemptPlay();
 }
+function playPackPreview(pack) {
+  const preview = {id:pack.id,name:pack.name,packPreview:pack.preview};
+  playSample(preview,pack,[preview]);
+}
+function stopPackPreview() {
+  if (!playingSample?.packPreview) return;
+  audio.pause();
+  audio.removeAttribute('src');
+  audio.load();
+  playingSample = null;
+  playerSamples = [];
+  dock.classList.add('hidden');
+  document.body.classList.remove('player-active','player-dock-visible');
+}
+window.betterSplice?.onWindowAudioPause(() => audio.pause());
+document.addEventListener('visibilitychange',() => {
+  if (document.hidden) audio.pause();
+});
 function skip(delta) {
   const index = playerSamples.findIndex(sample => sample.id === playingSample?.id);
   const next = playerSamples[index + delta];
@@ -545,6 +584,12 @@ for (const event of ['play','pause','ended']) {
     const playing = !audio.paused && !audio.ended;
     playerToggle.classList.toggle('is-playing',playing);
     playerToggle.setAttribute('aria-label',playing ? 'Pausar prévia' : 'Reproduzir prévia');
+    for (const control of document.querySelectorAll('[data-pack-preview]')) {
+      const active = playing && Boolean(playingSample?.packPreview) && control.dataset.packPreview === playingSample.id;
+      control.textContent = active ? 'Ⅱ' : '▶';
+      control.classList.toggle('is-playing',active);
+      control.setAttribute('aria-pressed',String(active));
+    }
     for (const control of document.querySelectorAll('.sample-play')) {
       const active = playing && playingSample?.id === control.dataset.id;
       control.setAttribute('aria-label',(active ? 'Pausar prévia de ' : 'Ouvir prévia de ') + control.dataset.name);
@@ -620,6 +665,7 @@ function fileRow(sample, pack, queue) {
   return row;
 }
 async function openPack(pack,page = 1) {
+  stopPackPreview();
   if (activeView !== 'details') packReturn = {view:activeView,sidebar:activeSidebar,scroll:$('.shell').scrollTop,focus:document.activeElement};
   const details = $('#details');
   for (const wave of details.querySelectorAll('canvas')) visibleWaves.unobserve(wave);
@@ -751,7 +797,11 @@ $('#home').onclick = () => {
   $('#search-results').hidden = true;
   runSearch();
 };
-$('#browse').onclick = () => { show('library','browse'); $('.catalog-heading').scrollIntoView(); };
+$('#browse').onclick = () => {
+  show('library','browse');
+  setSearchMode('packs');
+  runSearch();
+};
 $('#new-releases').onclick = () => {
   show('library','new-releases');
   $('#filter').value = searchTerm = '';
@@ -807,12 +857,43 @@ welcome.addEventListener('cancel',event => {
 });
 $('#genre').onchange = () => openPage(1);
 $('#sort').onchange = () => runSearch();
-$('#refresh-library').onclick = () => runSearch(1,true);
+$('#refresh-library').onclick = () => {
+  const key = JSON.stringify([searchTerm,$('#genre').value,$('#sort').value]);
+  const page = searchTerm && searchMode === 'samples' ? samplePage : catalogKey === key ? current.page : 1;
+  runSearch(page,true);
+};
 $('#search-form').onsubmit = event => { event.preventDefault(); searchTerm = $('#filter').value.trim(); runSearch(); };
+const shelfPositions = new WeakMap();
+function updateShelfControls(shelf) {
+  const overflow = shelf.scrollWidth - shelf.clientWidth > 2;
+  for (const control of document.querySelectorAll('[data-shelf="' + shelf.id + '"]')) control.disabled = !overflow;
+}
+function fillShelf(id,packs) {
+  const shelf = document.getElementById(id);
+  shelfPositions.delete(shelf);
+  shelf.replaceChildren(...packs.map(card));
+  shelf.scrollLeft = 0;
+  requestAnimationFrame(() => updateShelfControls(shelf));
+}
+const shelfObserver = new ResizeObserver(entries => entries.forEach(entry => updateShelfControls(entry.target)));
+for (const shelf of document.querySelectorAll('#shelf,#new-list')) {
+  shelfObserver.observe(shelf);
+  for (const event of ['scrollend','wheel','pointerdown']) shelf.addEventListener(event,() => shelfPositions.delete(shelf));
+}
 for (const control of document.querySelectorAll('[data-shelf]')) control.onclick = () => {
   const shelf = document.getElementById(control.dataset.shelf);
-  shelf.scrollBy({left:Number(control.dataset.step) * shelf.clientWidth * .85,
-    behavior:matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'});
+  const max = shelf.scrollWidth - shelf.clientWidth;
+  if (max <= 2 || !shelf.firstElementChild) return;
+  const first = shelf.firstElementChild.getBoundingClientRect().left;
+  const offsets = [...new Set([...Array.from(shelf.children,card =>
+    Math.round(Math.min(max,Math.max(0,card.getBoundingClientRect().left - first)))),max])];
+  const position = shelfPositions.get(shelf) ?? shelf.scrollLeft;
+  const index = offsets.reduce((nearest,value,i) => Math.abs(value - position) < Math.abs(offsets[nearest] - position) ? i : nearest,0);
+  const target = index + Number(control.dataset.step);
+  const wrapped = target < 0 || target >= offsets.length;
+  const next = offsets[(target + offsets.length) % offsets.length];
+  shelfPositions.set(shelf,next);
+  shelf.scrollTo({left:next,behavior:wrapped || matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'});
 };
 window.addEventListener('keydown',event => {
   if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'k') return;
@@ -820,13 +901,14 @@ window.addEventListener('keydown',event => {
   if (activeView !== 'library') show('library','browse');
   $('#filter').focus();
 });
-for (const mode of ['samples','packs']) {
-  $('#search-' + mode).onclick = () => {
-    searchMode = mode;
-    for (const entry of ['samples','packs']) $('#search-' + entry).setAttribute('aria-pressed',String(mode === entry));
-    runSearch();
-  };
+function setSearchMode(mode) {
+  searchMode = mode;
+  for (const entry of ['samples','packs']) $('#search-' + entry).setAttribute('aria-pressed',String(mode === entry));
 }
+for (const mode of ['samples','packs']) $('#search-' + mode).onclick = () => {
+  setSearchMode(mode);
+  runSearch();
+};
 api('settings').then(data => {
   if (!$('#sample-folder').textContent) updateFolder(data.folder);
 }).catch(error => notice(error.message));
