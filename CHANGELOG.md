@@ -1,4 +1,10 @@
-# Better Splice 1.2.1
+# Better Splice 1.2.2
+
+- Play e pause centralizados nas formas de onda.
+- Menus, foco dos campos e barra de título seguem o tema.
+- Fechar a janela recolhe o app para a bandeja, com ações para reabrir ou sair.
+
+## 1.2.1
 
 - O catálogo atualiza a busca assim que o login no Splice é detectado.
 - A sessão recém-conectada é verificada novamente para habilitar as páginas disponíveis.

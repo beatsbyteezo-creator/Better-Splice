@@ -1,4 +1,4 @@
-const { app, BrowserWindow, dialog, shell, ipcMain, session } = require('electron');
+const { app, BrowserWindow, dialog, shell, ipcMain, session, Tray, Menu } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs/promises');
 const { startServer } = require('./server.cjs');
@@ -8,11 +8,25 @@ let window;
 let backend;
 let updater;
 let signInWindow;
+let tray;
+let quitting = false;
 let catalogSession;
 let accountRefresh;
 const splicePartition = 'persist:better-splice-catalog';
 const signInUrl = 'https://splice.com/accounts/sign-in?continueToPath=%2Fsounds';
 const appIcon = path.join(__dirname,'assets','better-splice.ico');
+const titleBars = {
+  dark: {color:'#10151a',symbolColor:'#e8f0f3',height:30},
+  light: {color:'#f2f4f5',symbolColor:'#26323c',height:30}
+};
+
+function restoreWindow() {
+  if (!window || window.isDestroyed()) return;
+  if (window.isMinimized()) window.restore();
+  if (!window.isVisible()) window.show();
+  window.focus();
+  if (signInWindow && !signInWindow.isDestroyed() && !signInWindow.isVisible()) signInWindow.show();
+}
 
 function profileImageFromPage() {
   const attribute = 'avatar|profile|account|user.?menu';
@@ -188,11 +202,7 @@ function openSpliceSignIn() {
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
-  app.on('second-instance', () => {
-    if (!window) return;
-    if (window.isMinimized()) window.restore();
-    window.focus();
-  });
+  app.on('second-instance',restoreWindow);
 
   app.whenReady().then(async () => {
     app.setAppUserModelId('BetterSplice.Desktop');
@@ -202,14 +212,35 @@ if (!app.requestSingleInstanceLock()) {
     window = new BrowserWindow({
       title: 'Better Splice',
       icon: appIcon,
+      titleBarStyle: 'hidden',
+      titleBarOverlay: titleBars.dark,
       width: 1340,
       height: 920,
       minWidth: 690,
       minHeight: 560,
-      backgroundColor: '#171e34',
+      backgroundColor: titleBars.dark.color,
       show: false,
       webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, preload: path.join(__dirname, 'preload.cjs') }
     });
+    try {
+      tray = new Tray(appIcon);
+      tray.setToolTip('Better Splice');
+      tray.setContextMenu(Menu.buildFromTemplate([
+        {label:'Abrir Better Splice',click:restoreWindow},
+        {type:'separator'},
+        {label:'Sair',click:() => app.quit()}
+      ]));
+      tray.on('click',restoreWindow);
+    } catch (error) {
+      console.error('Bandeja do Better Splice:',error.message);
+    }
+    window.on('close',event => {
+      if (quitting || !tray || tray.isDestroyed()) return;
+      event.preventDefault();
+      if (signInWindow && !signInWindow.isDestroyed()) signInWindow.hide();
+      window.hide();
+    });
+    window.on('session-end',() => { quitting = true; });
     ipcMain.handle('choose-download-folder', async event => {
       if (event.sender !== window?.webContents || event.senderFrame !== window.webContents.mainFrame) return null;
       const result = await dialog.showOpenDialog(window, {
@@ -224,6 +255,9 @@ if (!app.requestSingleInstanceLock()) {
       ['refresh-splice-access',() => refreshAccount()],
       ['update-state',() => updater.state()],
       ['start-update',() => updater.start()],
+      ['set-window-theme',(event,theme) => {
+        if (theme === 'dark' || theme === 'light') window.setTitleBarOverlay(titleBars[theme]);
+      }],
       ['reveal-download',async (event,id) => shell.showItemInFolder(await backend.historyFile(id))],
       ['should-show-welcome',async () => {
         try { await fs.access(welcomeFile()); return false; }
@@ -267,5 +301,10 @@ if (!app.requestSingleInstanceLock()) {
   });
 
   app.on('window-all-closed', () => app.quit());
-  app.on('before-quit', () => { updater?.close(); backend?.close(); });
+  app.on('before-quit', () => {
+    quitting = true;
+    if (tray && !tray.isDestroyed()) tray.destroy();
+    updater?.close();
+    backend?.close();
+  });
 }

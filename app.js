@@ -545,16 +545,17 @@ for (const event of ['play','pause','ended']) {
     playerToggle.setAttribute('aria-label',playing ? 'Pausar prévia' : 'Reproduzir prévia');
     for (const control of document.querySelectorAll('.sample-play')) {
       const active = playing && playingSample?.id === control.dataset.id;
-      control.textContent = active ? 'Ⅱ' : '▶';
+      control.setAttribute('aria-label',(active ? 'Pausar prévia de ' : 'Ouvir prévia de ') + control.dataset.name);
       control.closest('.sample').classList.toggle('is-playing',active);
     }
   });
 }
 function fileRow(sample, pack, queue) {
   const row = item('article','','sample');
-  const play = button('▶',() => playSample(sample,pack,queue),'sample-play');
+  const play = button('',() => playSample(sample,pack,queue),'sample-play');
   play.disabled = !sample.hasPreview;
   play.dataset.id = sample.id;
+  play.dataset.name = sample.name;
   play.setAttribute('aria-label','Ouvir prévia de ' + sample.name);
   if (sample.hasPreview) {
     const warm = () => {
@@ -720,6 +721,7 @@ $('#folder-form').onsubmit = async event => {
 };
 function setTheme(theme) {
   document.body.dataset.theme = theme;
+  window.betterSplice?.setWindowTheme(theme).catch(error => console.error(error));
   $('#theme-label').textContent = theme === 'light' ? 'Tema escuro' : 'Tema claro';
 }
 setTheme('dark');
