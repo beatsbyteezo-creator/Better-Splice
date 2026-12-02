@@ -19,7 +19,10 @@ const appIcon = path.join(__dirname,'assets','better-splice.ico');
 function restoreWindow() {
   if (!window || window.isDestroyed()) return;
   if (window.isMinimized()) window.restore();
-  if (!window.isVisible()) window.show();
+  if (!window.isVisible()) {
+    updater?.requirePending?.();
+    window.show();
+  }
   window.focus();
   if (signInWindow && !signInWindow.isDestroyed() && !signInWindow.isVisible()) signInWindow.show();
 }

@@ -13,12 +13,22 @@
     byId('installed-version').textContent = 'v' + state.currentVersion;
     const {status,version} = state;
     const busy = status === 'downloading' || status === 'installing';
-    const required = Boolean(version) && (busy || status === 'error' || status === 'available');
-    if (!required) {
+    const visible = Boolean(version) && (busy || status === 'error' || status === 'available');
+    const required = state.required !== false;
+    if (!visible) {
       if (card.open) card.close();
       return;
     }
-    if (!card.open) card.showModal();
+    const presentation = required ? 'required' : 'notice';
+    if (card.open && card.dataset.presentation !== presentation) card.close();
+    card.dataset.presentation = presentation;
+    if (!card.open) {
+      if (required) card.showModal();
+      else card.show();
+    }
+    byId('update-title').textContent = required ? 'Atualização obrigatória' : 'Atualização disponível';
+    byId('update-requirement').hidden = !required;
+    byId('update-notes').hidden = !required;
     byId('update-version').textContent = 'Versão ' + version;
     byId('update-notes').textContent = noteText(state.notes) || 'Uma nova versão do Better Splice está disponível.';
     byId('update-progress').hidden = !busy && status !== 'error';

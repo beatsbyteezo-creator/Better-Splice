@@ -1,4 +1,9 @@
-# Better Splice 1.2.7
+# Better Splice 1.2.8
+
+- As prévias dos packs exibem a forma de onda do próprio áudio e mostram a porcentagem de carregamento.
+- Durante o uso, novas versões aparecem em um aviso acima do player. Na próxima abertura, uma atualização pendente passa a ser obrigatória.
+
+## 1.2.7
 
 - A prévia de pack mostra uma barra de progresso contínua e permite mudar o ponto de reprodução.
 - As setas dos carrosséis avançam ou voltam cinco packs com rolagem suave.

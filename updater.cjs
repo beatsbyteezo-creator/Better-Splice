@@ -1,4 +1,6 @@
 const { app } = require('electron');
+const fs = require('node:fs');
+const path = require('node:path');
 const { autoUpdater } = require('electron-updater');
 
 function createUpdater(getWindow) {
@@ -13,9 +15,35 @@ function createUpdater(getWindow) {
   autoUpdater.autoDownload = false;
   autoUpdater.autoInstallOnAppQuit = false;
   autoUpdater.allowPrerelease = false;
-  autoUpdater.on('update-available',info => report({
-    status:'available', version:info.version, notes:info.releaseNotes || '', percent:0
-  }));
+  const pendingPath = path.join(app.getPath('userData'),'pending-update.json');
+  try {
+    const pending = JSON.parse(fs.readFileSync(pendingPath,'utf8'));
+    if (pending.currentVersion === update.currentVersion && typeof pending.version === 'string') {
+      update = { ...update,status:'available',required:true,version:pending.version,notes:pending.notes,percent:0 };
+    }
+  } catch (error) {
+    if (error.code !== 'ENOENT') console.error('Atualização pendente:',error.message);
+  }
+  let initialCheck = true;
+  let verified = false;
+  autoUpdater.on('update-available',info => {
+    verified = true;
+    const window = getWindow();
+    const required = Boolean(update.required || initialCheck || (window && !window.isVisible() && !window.isMinimized()));
+    report({status:'available',required,version:info.version,notes:info.releaseNotes || '',percent:0});
+    try {
+      fs.writeFileSync(pendingPath,JSON.stringify({
+        currentVersion:update.currentVersion,version:update.version,notes:update.notes
+      }));
+    } catch (error) { console.error('Atualização pendente:',error.message); }
+  });
+  autoUpdater.on('update-not-available',() => {
+    verified = false;
+    if (update.status !== 'available' && update.status !== 'error') return;
+    report({status:'idle',required:false,version:null,notes:'',percent:0});
+    try { fs.rmSync(pendingPath,{force:true}); }
+    catch (error) { console.error('Atualização pendente:',error.message); }
+  });
   autoUpdater.on('download-progress',progress => report({
     status:'downloading',percent:Math.min(100,Math.max(0,Number(progress.percent) || 0))
   }));
@@ -33,18 +61,31 @@ function createUpdater(getWindow) {
       report({status:'error',message:'A atualização não foi concluída. Tente novamente.'});
     }
   });
+  let checking;
   function check() {
     if (['downloading','installing'].includes(update.status)) return;
-    autoUpdater.checkForUpdates().catch(error => console.error('Verificação de atualização:',error.message));
+    if (checking) return checking;
+    checking = autoUpdater.checkForUpdates().catch(error => {
+      console.error('Verificação de atualização:',error.message);
+      throw error;
+    }).finally(() => { checking = null; initialCheck = false; });
+    return checking;
   }
-  const initial = setTimeout(check,2500);
-  const interval = setInterval(check,60 * 60 * 1000);
+  const initial = setTimeout(() => check()?.catch(() => {}),2500);
+  const interval = setInterval(() => check()?.catch(() => {}),60 * 1000);
   return {
     state:() => update,
+    requirePending() {
+      if (update.version && !update.required) report({required:true});
+    },
     start() {
       if (!['available','error'].includes(update.status)) return update;
-      report({status:'downloading',percent:0,message:''});
-      autoUpdater.downloadUpdate().catch(error => {
+      Promise.resolve().then(async () => {
+        if (!verified) await check();
+        if (!['available','error'].includes(update.status)) return;
+        report({status:'downloading',percent:0,message:''});
+        await autoUpdater.downloadUpdate();
+      }).catch(error => {
         console.error('Download da atualização:',error.message);
         report({status:'error',message:'A atualização não foi concluída. Tente novamente.'});
       });

@@ -1,4 +1,6 @@
 const http = require('node:http');
+const { Readable } = require('node:stream');
+const { pipeline } = require('node:stream/promises');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { homedir } = require('node:os');
@@ -417,6 +419,55 @@ const server = http.createServer(async (req, res) => {
       }));
       return;
     }
+    if (url.pathname === '/api/pack-preview') {
+      const id = url.searchParams.get('id');
+      const pack = catalog.get(id) || (await readLibrary()).favorites.find(item => item.type === 'pack' && item.id === id)?.pack;
+      if (!packPreviewPattern.test(pack?.preview)) { res.writeHead(404).end(); return; }
+      const abort = new AbortController();
+      res.once('close',() => abort.abort());
+      const signal = AbortSignal.any([abort.signal,AbortSignal.timeout(600000)]);
+      const limit = 100 * 1024 * 1024;
+      const chunkSize = 512 * 1024;
+      const readRange = (start,end) => fetch(pack.preview,{
+        redirect:'error',signal,headers:{Range:'bytes=' + start + '-' + end}
+      });
+      const upstream = await readRange(0,chunkSize - 1);
+      const range = /^bytes 0-(\d+)\/(\d+)$/.exec(upstream.headers.get('content-range') || '');
+      const size = upstream.status === 206 ? Number(range?.[2]) : Number(upstream.headers.get('content-length'));
+      if (!upstream.ok || !upstream.body || !Number.isSafeInteger(size) || size < 1 || size > limit ||
+          (upstream.status === 206 && Number(range[1]) !== Math.min(size,chunkSize) - 1)) {
+        await upstream.body?.cancel();
+        res.writeHead(502).end();
+        return;
+      }
+      res.writeHead(200,{'Content-Type':upstream.headers.get('content-type') || 'audio/mpeg','Content-Length':size});
+      async function* media() {
+        if (upstream.status === 200) {
+          yield* Readable.fromWeb(upstream.body);
+          return;
+        }
+        yield* Readable.fromWeb(upstream.body);
+        const workers = 8;
+        for (let offset = chunkSize; offset < size; offset += workers * chunkSize) {
+          const count = Math.min(workers,Math.ceil((size - offset) / chunkSize));
+          const pieces = await Promise.all(Array.from({length:count},async (_,index) => {
+            const start = offset + index * chunkSize;
+            const end = Math.min(start + chunkSize,size) - 1;
+            const response = await readRange(start,end);
+            if (response.status !== 206 || response.headers.get('content-range') !== ('bytes ' + start + '-' + end + '/' + size)) {
+              await response.body?.cancel();
+              throw new Error('O servidor de áudio não entregou o trecho solicitado.');
+            }
+            const bytes = Buffer.from(await response.arrayBuffer());
+            if (bytes.length !== end - start + 1) throw new Error('Trecho de áudio incompleto.');
+            return bytes;
+          }));
+          yield* pieces;
+        }
+      }
+      await pipeline(media(),res);
+      return;
+    }
     if (url.pathname === '/api/preview') {
       const sample = samples.get(url.searchParams.get('id'));
       const bytes = await getSamplePreview(sample);
@@ -439,7 +490,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (!Object.hasOwn(types,url.pathname)) { res.writeHead(404).end(); return; }
     const [file, mime] = types[url.pathname];
-    res.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' data: https://splice-res.cloudinary.com; media-src 'self' https://s3-us-west-1.amazonaws.com; object-src 'none'; frame-ancestors 'none'; base-uri 'none'");
+    res.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' data: https://splice-res.cloudinary.com; media-src 'self' blob:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'");
     res.writeHead(200,{ 'Content-Type':mime.startsWith('text/') ? mime + '; charset=utf-8' : mime }).end(await fs.readFile(path.join(__dirname,file)));
   } catch (error) {
     if (res.destroyed) return;

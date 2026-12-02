@@ -490,13 +490,14 @@ function attemptPlay() {
   audio.play().catch(error => {
     if (error.name !== 'AbortError') {
       dock.classList.remove('is-buffering');
-      notice('O player do app não conseguiu tocar esta prévia. O botão Baixar MP3 continua disponível.');
+      notice('O player do app não conseguiu tocar esta prévia.');
     }
   });
 }
 function playSample(sample, pack, queue) {
-  const url = sample.packPreview || new URL('/api/preview?id=' + encodeURIComponent(sample.id),location.href).href;
+  const url = new URL('/api/preview?id=' + encodeURIComponent(sample.id),location.href).href;
   if (audio.src === url && !audio.paused) { audio.pause(); return; }
+  resetPackAudio();
   if (queue) playerSamples = queue;
   playerPack = pack;
   playingSample = sample;
@@ -508,19 +509,103 @@ function playSample(sample, pack, queue) {
   if (pack.image) image.src = pack.image;
   dock.classList.remove('hidden');
   document.body.classList.add('player-active');
-  if (audio.src !== url) audio.src = url;
+  if (!sample.packPreview && audio.src !== url) audio.src = url;
   peaks = [];
   paintPlayerWave();
   if (sample.waveform) loadWave(sample.id).then(values => {
     if (playingSample === sample) { peaks = values; paintPlayerWave(); }
   }).catch(() => {});
-  attemptPlay();
+  if (sample.packPreview) loadPackAudio(sample);
+  else attemptPlay();
+}
+let packRequest;
+let packObjectUrl;
+function resetPackAudio() {
+  packRequest?.abort();
+  packRequest = null;
+  if (packObjectUrl) URL.revokeObjectURL(packObjectUrl);
+  packObjectUrl = null;
+}
+async function loadPackAudio(sample) {
+  if (packRequest) return;
+  const request = new AbortController();
+  packRequest = request;
+  const subtitle = document.getElementById('bottom-player-subtitle');
+  subtitle.textContent = 'Carregando prévia do pack…';
+  dock.classList.add('is-buffering');
+  try {
+    const response = await fetch('/api/pack-preview?id=' + encodeURIComponent(sample.id),{signal:request.signal});
+    if (!response.ok) throw new Error('Prévia do pack indisponível.');
+    const size = Number(response.headers.get('content-length'));
+    const reader = response.body.getReader();
+    const chunks = [];
+    let loaded = 0;
+    let percent = -1;
+    for (;;) {
+      const {value,done} = await reader.read();
+      if (done) break;
+      chunks.push(value);
+      loaded += value.length;
+      const next = Math.min(100,Math.floor(loaded * 100 / size));
+      if (size && next !== percent && !request.signal.aborted) {
+        percent = next;
+        subtitle.textContent = 'Carregando prévia do pack · ' + percent + '%';
+      }
+    }
+    const file = new Blob(chunks,{type:response.headers.get('content-type') || 'audio/mpeg'});
+    if (request.signal.aborted) return;
+    subtitle.textContent = 'Prévia do pack · ' + playerPack.maker;
+    packObjectUrl = URL.createObjectURL(file);
+    audio.src = packObjectUrl;
+    attemptPlay();
+    const decoder = new OfflineAudioContext(1,1,12000);
+    const decoded = await decoder.decodeAudioData(await file.arrayBuffer());
+    if (request.signal.aborted || playingSample !== sample) return;
+    const channels = Array.from({length:decoded.numberOfChannels},(_,index) => decoded.getChannelData(index));
+    const bins = Math.min(1024,decoded.length);
+    const values = Array.from({length:bins},(_,index) => {
+      const start = Math.floor(index * decoded.length / bins);
+      const end = Math.floor((index + 1) * decoded.length / bins);
+      let peak = 0;
+      for (const channel of channels) {
+        for (let i = start; i < end; i++) peak = Math.max(peak,Math.abs(channel[i]));
+      }
+      return peak;
+    });
+    const max = Math.max(...values) || 1;
+    peaks = values.map(value => value / max);
+    paintPlayerWave();
+  } catch {
+    if (!request.signal.aborted && !packObjectUrl) {
+      dock.classList.remove('is-buffering');
+      subtitle.textContent = 'Prévia indisponível · tente reproduzir novamente';
+    }
+  } finally {
+    if (packRequest === request) packRequest = null;
+  }
+}
+function togglePlayer() {
+  if (audio.paused) {
+    if (playingSample?.packPreview && !packObjectUrl) loadPackAudio(playingSample);
+    else attemptPlay();
+  } else audio.pause();
 }
 function playPackPreview(pack) {
-  const preview = {id:pack.id,name:pack.name,packPreview:pack.preview};
+  if (playingSample?.packPreview && playingSample.id === pack.id) { togglePlayer(); return; }
+  audio.pause();
+  audio.removeAttribute('src');
+  audio.load();
+  const preview = {id:pack.id,name:pack.name,packPreview:true};
   playSample(preview,pack,[preview]);
 }
-window.betterSplice?.onWindowAudioPause(() => audio.pause());
+window.betterSplice?.onWindowAudioPause(() => {
+  if (packRequest && !packObjectUrl) {
+    resetPackAudio();
+    document.getElementById('bottom-player-subtitle').textContent = 'Prévia do pack · ' + playerPack.maker;
+    dock.classList.remove('is-buffering');
+  }
+  audio.pause();
+});
 function skip(delta) {
   const index = playerSamples.findIndex(sample => sample.id === playingSample?.id);
   const next = playerSamples[index + delta];
@@ -528,7 +613,7 @@ function skip(delta) {
 }
 $('#bottom-player-previous').onclick = () => skip(-1);
 $('#bottom-player-next').onclick = () => skip(1);
-playerToggle.onclick = () => { if (audio.paused) attemptPlay(); else audio.pause(); };
+playerToggle.onclick = togglePlayer;
 $('#bottom-player-repeat').onclick = event => {
   audio.loop = !audio.loop;
   event.currentTarget.setAttribute('aria-pressed',String(audio.loop));

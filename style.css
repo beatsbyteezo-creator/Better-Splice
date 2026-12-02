@@ -221,3 +221,20 @@ body.studio .pack-description { display:-webkit-box; -webkit-box-orient:vertical
   .studio .catalog-card,.studio .catalog-card:hover,.studio .catalog-card:focus-within { transform:none; transition:none; }
   .studio .catalog-card:hover .catalog-cover,.studio .catalog-card:focus-within .catalog-cover { transform:none; transition:none; }
 }
+
+#update-card[data-presentation="notice"] {
+  inset: auto auto 20px 28px;
+  z-index: 1000;
+  margin: 0;
+  width: min(300px, calc(100vw - 56px));
+  padding: 16px;
+  border-radius: 18px;
+  box-shadow: 0 12px 36px #0006;
+}
+.player-active #update-card[data-presentation="notice"] { bottom: 110px; }
+#update-card[data-presentation="notice"] .update-heading h2 { font-size: 17px; }
+#update-card[data-presentation="notice"] #update-version { font-size: 12px; }
+#update-card[data-presentation="notice"] #update-start { margin-top: 14px; }
+@media (max-width:800px) {
+  .player-active #update-card[data-presentation="notice"] { bottom: 165px; }
+}
