@@ -207,8 +207,27 @@ function formatSamples(source,page,locator) {
   return { files, page, total: source.response_metadata.records, pages: source.pagination_metadata.totalPages };
 }
 
-async function searchSamples(term,page,sort,probe) {
-  const query = new URLSearchParams({filepath:term});
+function sampleSearchFilters(params) {
+  const filters = new URLSearchParams();
+  for (const tag of new Set(params.getAll('tags'))) {
+    if (/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(tag)) filters.append('tags',tag);
+  }
+  const kind = params.get('asset_category_slug');
+  if (['loop','oneshot'].includes(kind)) filters.set('asset_category_slug',kind);
+  const key = params.get('key');
+  if (key && /^[a-g][#b]?$/i.test(key)) filters.set('key',key.toLowerCase());
+  const mode = params.get('chord_type');
+  if (['major','minor'].includes(mode)) filters.set('chord_type',mode);
+  for (const name of ['bpm','min_bpm','max_bpm']) {
+    const value = params.get(name);
+    if (value && /^[1-9]\d{0,2}$/.test(value)) filters.set(name,value);
+  }
+  return filters;
+}
+
+async function searchSamples(term,page,sort,probe,filters = '') {
+  const query = new URLSearchParams(filters);
+  query.set('filepath',term);
   if (sort) query.set('sort',sort);
   const url = origin + '/sounds/search/samples?' + query;
   async function read(targetPage, authenticated) {
@@ -232,13 +251,15 @@ async function searchSamples(term,page,sort,probe) {
     }
   }
   source ??= await read(1,false);
-  const data = formatSamples(source,page,{term,page,sort});
-  return { ...data, pages: expanded ? data.pages : 1, expanded, official:url };
+  const data = formatSamples(source,page,{term,page,sort,filters:String(filters)});
+  const facets = (source.tag_summary || []).flatMap(({tag}) =>
+    tag?.uuid && tag.label ? [{id:tag.uuid,label:tag.label,taxonomy:tag.taxonomy?.name}] : []);
+  return { ...data, facets, pages: expanded ? data.pages : 1, expanded, official:url };
 }
 
 function refreshSample({locator}) {
   if (locator.pack) return loadFiles(locator.pack,locator.page);
-  return searchSamples(locator.term,locator.page,locator.sort,false);
+  return searchSamples(locator.term,locator.page,locator.sort,false,locator.filters);
 }
 
 function getSamplePreview(sample, retry = true) {
@@ -438,7 +459,7 @@ const server = http.createServer(async (req, res) => {
       const page = Number(url.searchParams.get('page') || 1);
       if (!term || !Number.isSafeInteger(page) || page < 1 || page > 500000) { res.writeHead(400).end(); return; }
       const sort = url.searchParams.get('sort') === 'recency' ? 'recency' : '';
-      json(res, await searchSamples(term,page,sort,url.searchParams.get('probe') !== '0'));
+      json(res, await searchSamples(term,page,sort,url.searchParams.get('probe') !== '0',sampleSearchFilters(url.searchParams)));
       return;
     }
     if (url.pathname === '/api/files') {

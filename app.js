@@ -15,6 +15,7 @@ let activeDownload;
 let searchTerm = '';
 let searchMode = 'samples';
 let samplePage = 1;
+let sampleSearch;
 let catalogKey;
 let activeView = 'library';
 let activeSidebar = 'home';
@@ -310,8 +311,14 @@ async function openPage(page, refresh = false) {
 }
 async function runSearch(page = 1, refresh = false) {
   const term = searchTerm;
+  const filterHost = $('#search-filters');
   $('#search-modes').hidden = !term;
-  if (!term || searchMode === 'packs') return openPage(page,refresh);
+  filterHost.hidden = !term || searchMode === 'packs';
+  if (!term || sampleSearch?.term !== term) {
+    filterHost.replaceChildren();
+    sampleSearch = term ? {term,params:new URLSearchParams()} : undefined;
+  }
+  if (filterHost.hidden) return openPage(page,refresh);
   const id = ++request;
   $('#featured').hidden = true;
   $('#new-shelf').hidden = true;
@@ -320,8 +327,8 @@ async function runSearch(page = 1, refresh = false) {
   $('#catalog-pagination').hidden = true;
   const results = $('#search-results');
   const sort = $('#sort').value;
-  const key = JSON.stringify([term,sort]);
-  $('#results-title').textContent = 'Resultados de samples';
+  const key = JSON.stringify([term,sort,String(sampleSearch.params)]);
+  $('#results-title').textContent = 'Samples para “' + term + '”';
   results.hidden = false;
   if (results.dataset.query !== key) {
     samplePage = 1;
@@ -331,8 +338,10 @@ async function runSearch(page = 1, refresh = false) {
   loading($('#status'),'Buscando samples para “' + term + '”…');
   try {
     const params = new URLSearchParams({q:term,page,sort,probe:0});
+    for (const [name,value] of sampleSearch.params) params.append(name,value);
     const data = await api('search-samples?' + params);
     if (id !== request) return;
+    if (!filterHost.firstChild) filterHost.append(searchSampleFilters(data.facets,sampleSearch));
     const queue = data.files.filter(sample => sample.hasPreview);
     const list = item('div','','sample-list search-sample-list');
     list.append(...data.files.map(sample => fileRow(sample,{name:sample.packName || 'Splice',image:sample.image},queue)));
@@ -351,7 +360,8 @@ async function runSearch(page = 1, refresh = false) {
       pagination.setAttribute('aria-label','Paginação dos resultados de samples');
       results.append(renderPagination(pagination,page,pages,runSearch));
     }
-    if (!data.files.length) list.append(item('p','Nenhum sample encontrado. Tente outro termo.','muted'));
+    if (!data.files.length) list.append(item('p',sampleSearch.params.size
+      ? 'Nenhum sample corresponde aos filtros.' : 'Nenhum sample encontrado. Tente outro termo.','muted'));
     if (data.expanded && data.pages > 1) paginate(data.pages);
     else if (data.total > data.files.length) {
       results.append(official);
@@ -369,6 +379,137 @@ async function runSearch(page = 1, refresh = false) {
   } finally {
     if (id === request) finishLoading($('#status'));
   }
+}
+
+function searchSampleFilters(facets,state) {
+  const panel = item('div','','pack-filters');
+  const controls = item('div','','pack-filter-controls');
+  const tags = item('div','','pack-filter-tags');
+  const extra = item('div','','pack-filter-tags');
+  extra.hidden = true;
+  const selections = new Set();
+  const selects = new Map();
+  const chips = new Map();
+  const tempo = new URLSearchParams();
+  function apply() {
+    const params = new URLSearchParams(tempo);
+    const ids = new Set(selections);
+    for (const [name,select] of selects) {
+      if (!select.value) continue;
+      if (name === 'Instrument' || name === 'Genre') ids.add(select.value);
+      else if (name === 'key') {
+        const [key,mode] = select.value.split(':');
+        params.set('key',key);
+        if (mode) params.set('chord_type',mode);
+      } else params.set(name,select.value);
+    }
+    for (const [id,chip] of chips) chip.setAttribute('aria-pressed',String(ids.has(id)));
+    for (const id of [...ids].sort()) params.append('tags',id);
+    if (String(state.params) !== String(params)) {
+      state.params = params;
+      void runSearch();
+    }
+  }
+  function addSelect(name,label,choices) {
+    if (!choices.length) return;
+    const field = item('label','','pack-filter-field');
+    const select = item('select');
+    for (const [value,text] of [['','Todos'],...choices]) {
+      const option = item('option',text);
+      option.value = value;
+      select.append(option);
+    }
+    select.onchange = apply;
+    selects.set(name,select);
+    field.append(item('span',label),select);
+    controls.append(field);
+  }
+  for (const [taxonomy,label] of [['Instrument','Instrumentos'],['Genre','Gêneros']]) {
+    addSelect(taxonomy,label,facets.filter(tag => tag.taxonomy === taxonomy).map(tag => [tag.id,tag.label]));
+  }
+  const notes = ['C','C#','Db','D','D#','Eb','E','F','F#','Gb','G','G#','Ab','A','A#','Bb','B'];
+  addSelect('key','Tonalidade',notes.flatMap(note => [[note,note],
+    [note + ':major',note + ' maior'],[note + ':minor',note + ' menor']]));
+  const bpm = item('details','','search-bpm');
+  const trigger = item('summary','BPM','pack-filter-tag');
+  const form = item('form','','search-bpm-form');
+  const mode = item('select');
+  mode.setAttribute('aria-label','Tipo de filtro de BPM');
+  const exactOption = item('option','Exato');
+  exactOption.value = 'exact';
+  const rangeOption = item('option','Intervalo');
+  rangeOption.value = 'range';
+  mode.append(exactOption,rangeOption);
+  const fields = ['BPM exato','BPM mínimo','BPM máximo'].map(label => {
+    const input = item('input');
+    input.type = 'number';
+    input.min = '1';
+    input.max = '999';
+    input.placeholder = label;
+    input.setAttribute('aria-label',label);
+    return input;
+  });
+  const [exact,min,max] = fields;
+  mode.onchange = () => {
+    exact.disabled = exact.hidden = mode.value === 'range';
+    min.disabled = max.disabled = min.hidden = max.hidden = !exact.hidden;
+    max.setCustomValidity('');
+  };
+  mode.onchange();
+  max.oninput = min.oninput = () => max.setCustomValidity('');
+  form.onsubmit = event => {
+    event.preventDefault();
+    if (!min.hidden && min.value && max.value && min.valueAsNumber > max.valueAsNumber) {
+      max.setCustomValidity('O BPM máximo precisa ser maior ou igual ao mínimo.');
+      max.reportValidity();
+      return;
+    }
+    for (const [name,input] of [['bpm',exact],['min_bpm',min],['max_bpm',max]]) {
+      if (input.hidden || !input.value) tempo.delete(name);
+      else tempo.set(name,input.value);
+    }
+    trigger.textContent = tempo.size ? 'BPM · ' + (tempo.get('bpm') || (min.value && max.value
+      ? min.value + '–' + max.value : min.value ? '≥ ' + min.value : '≤ ' + max.value)) : 'BPM';
+    bpm.open = false;
+    apply();
+  };
+  form.append(mode,...fields,item('button','Aplicar','pack-filter-tag'));
+  bpm.append(trigger,form);
+  controls.append(bpm);
+  addSelect('asset_category_slug','Tipo',[['oneshot','One-shot'],['loop','Loop']]);
+  controls.append(button('Limpar filtros',() => {
+    for (const select of selects.values()) select.value = '';
+    selections.clear();
+    for (const name of ['bpm','min_bpm','max_bpm']) tempo.delete(name);
+    form.reset();
+    mode.onchange();
+    trigger.textContent = 'BPM';
+    bpm.open = false;
+    apply();
+  },'pack-filter-tag'));
+  facets.forEach(({id,label},index) => {
+    const chip = button(label,() => {
+      if (chip.getAttribute('aria-pressed') === 'true') {
+        selections.delete(id);
+        for (const select of selects.values()) if (select.value === id) select.value = '';
+      } else selections.add(id);
+      apply();
+    },'pack-filter-tag');
+    chip.setAttribute('aria-pressed','false');
+    chips.set(id,chip);
+    (index < 12 ? tags : extra).append(chip);
+  });
+  if (facets.length > 12) {
+    const more = button('Mais tags',() => {
+      extra.hidden = !extra.hidden;
+      more.textContent = extra.hidden ? 'Mais tags' : 'Menos tags';
+      more.setAttribute('aria-expanded',String(!extra.hidden));
+    },'pack-filter-tag');
+    more.setAttribute('aria-expanded','false');
+    tags.append(more);
+  }
+  panel.append(controls,tags,extra);
+  return panel;
 }
 function finishLoading(status) {
   status.setAttribute('aria-busy','false');

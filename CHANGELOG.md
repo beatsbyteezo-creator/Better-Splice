@@ -1,4 +1,9 @@
-# Better Splice 1.2.12
+# Better Splice 1.2.13
+
+- A busca de samples permite combinar instrumentos, gêneros, tonalidade, BPM exato ou por faixa, loops, one-shots e tags.
+- Os filtros valem para toda a consulta e são mantidos ao trocar de página.
+
+## 1.2.12
 
 - Os filtros aparecem junto com a primeira página de samples. A seleção é preservada quando os resultados passam a cobrir o pack inteiro.
 - As páginas já carregadas são reaproveitadas para evitar requisições duplicadas.
