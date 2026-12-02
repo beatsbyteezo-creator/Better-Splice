@@ -1,4 +1,9 @@
-# Better Splice 1.2.6
+# Better Splice 1.2.7
+
+- A prévia de pack mostra uma barra de progresso contínua e permite mudar o ponto de reprodução.
+- As setas dos carrosséis avançam ou voltam cinco packs com rolagem suave.
+
+## 1.2.6
 
 - A prévia continua tocando ao entrar no pack e ao minimizar a janela.
 - Fechar pelo X para recolher o app à bandeja pausa o áudio.

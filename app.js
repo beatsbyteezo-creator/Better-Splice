@@ -407,6 +407,20 @@ function drawWave(canvas, values, progress) {
   }
   context.setTransform(density,0,0,density,0,0);
   context.clearRect(0,0,width,height);
+  if (!values.length) {
+    const middle = height / 2;
+    context.fillStyle = document.body.dataset.theme === 'light' ? '#798991' : '#62717c';
+    context.fillRect(0,middle - 1,width,2);
+    if (progress > 0) {
+      const position = width * progress;
+      context.fillStyle = document.body.dataset.theme === 'light' ? '#263840' : '#f0f2f5';
+      context.fillRect(0,middle - 1,position,2);
+      context.beginPath();
+      context.arc(Math.min(width - 3,Math.max(3,position)),middle,3,0,2 * Math.PI);
+      context.fill();
+    }
+    return;
+  }
   let geometry = waveShapes.get(canvas);
   if (!geometry || geometry.values !== values || geometry.width !== width || geometry.height !== height) {
     const mid = height / 2;
@@ -875,9 +889,11 @@ for (const control of document.querySelectorAll('[data-shelf]')) control.onclick
     Math.round(Math.min(max,Math.max(0,card.getBoundingClientRect().left - first)))),max])];
   const position = shelfPositions.get(shelf) ?? shelf.scrollLeft;
   const index = offsets.reduce((nearest,value,i) => Math.abs(value - position) < Math.abs(offsets[nearest] - position) ? i : nearest,0);
-  const target = index + Number(control.dataset.step);
-  const wrapped = target < 0 || target >= offsets.length;
-  const next = offsets[(target + offsets.length) % offsets.length];
+  const direction = Number(control.dataset.step);
+  const last = offsets.length - 1;
+  const wrapped = direction < 0 ? index === 0 : index === last;
+  const target = wrapped ? (direction < 0 ? last : 0) : Math.max(0,Math.min(last,index + direction * 5));
+  const next = offsets[target];
   shelfPositions.set(shelf,next);
   shelf.scrollTo({left:next,behavior:wrapped || matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'});
 };
