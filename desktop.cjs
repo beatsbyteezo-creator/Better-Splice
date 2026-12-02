@@ -15,10 +15,6 @@ let accountRefresh;
 const splicePartition = 'persist:better-splice-catalog';
 const signInUrl = 'https://splice.com/accounts/sign-in?continueToPath=%2Fsounds';
 const appIcon = path.join(__dirname,'assets','better-splice.ico');
-const titleBars = {
-  dark: {color:'#10151a',symbolColor:'#e8f0f3',height:30},
-  light: {color:'#f2f4f5',symbolColor:'#26323c',height:30}
-};
 
 function restoreWindow() {
   if (!window || window.isDestroyed()) return;
@@ -213,12 +209,11 @@ if (!app.requestSingleInstanceLock()) {
       title: 'Better Splice',
       icon: appIcon,
       titleBarStyle: 'hidden',
-      titleBarOverlay: titleBars.dark,
       width: 1340,
       height: 920,
       minWidth: 690,
       minHeight: 560,
-      backgroundColor: titleBars.dark.color,
+      backgroundColor: '#10151a',
       show: false,
       webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, preload: path.join(__dirname, 'preload.cjs') }
     });
@@ -255,8 +250,15 @@ if (!app.requestSingleInstanceLock()) {
       ['refresh-splice-access',() => refreshAccount()],
       ['update-state',() => updater.state()],
       ['start-update',() => updater.start()],
-      ['set-window-theme',(event,theme) => {
-        if (theme === 'dark' || theme === 'light') window.setTitleBarOverlay(titleBars[theme]);
+      ['window-command',(event,command) => {
+        if (command === 'minimize') window.minimize();
+        if (command === 'close') window.close();
+        if (command === 'toggle-maximize') {
+          if (window.isFullScreen()) window.setFullScreen(false);
+          else if (window.isMaximized()) window.unmaximize();
+          else window.maximize();
+        }
+        return window.isMaximized() || window.isFullScreen();
       }],
       ['reveal-download',async (event,id) => shell.showItemInFolder(await backend.historyFile(id))],
       ['open-download-folder',async () => {
@@ -277,6 +279,9 @@ if (!app.requestSingleInstanceLock()) {
       });
     }
     window.removeMenu();
+    for (const event of ['maximize','unmaximize','enter-full-screen','leave-full-screen']) {
+      window.on(event,() => window.webContents.send('window-maximized',window.isMaximized() || window.isFullScreen()));
+    }
     window.webContents.on('before-input-event', (event, input) => {
       if (input.type !== 'keyDown' || input.isAutoRepeat) return;
       if (input.key === 'F11' || (input.key === 'Escape' && window.isFullScreen())) {

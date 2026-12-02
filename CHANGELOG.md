@@ -1,4 +1,9 @@
-# Better Splice 1.2.3
+# Better Splice 1.2.4
+
+- Atualizações confirmadas abrem em uma janela central obrigatória com o fundo desfocado.
+- Controles discretos da Lucide e barra de título integrada ao fundo do app.
+
+## 1.2.3
 
 - A pasta de downloads é aplicada assim que é escolhida.
 - A aba Downloads mostra o destino atual, oferece acesso direto à pasta e exibe os nomes dos MP3 salvos no histórico.

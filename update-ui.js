@@ -2,7 +2,6 @@
   const ui = window.betterSplice;
   if (!ui) return;
   const byId = id => document.getElementById(id);
-  let dismissed;
   const card = byId('update-card');
   function noteText(notes) {
     const raw = Array.isArray(notes) ? notes.map(entry => entry.note || '').join('\n') : String(notes || '');
@@ -12,11 +11,14 @@
   function render(state) {
     if (!state) return;
     byId('installed-version').textContent = 'v' + state.currentVersion;
-    card.dataset.version = state.version || '';
     const {status,version} = state;
     const busy = status === 'downloading' || status === 'installing';
-    card.hidden = !version || (!busy && status !== 'error' && (status !== 'available' || dismissed === version));
-    if (card.hidden) return;
+    const required = Boolean(version) && (busy || status === 'error' || status === 'available');
+    if (!required) {
+      if (card.open) card.close();
+      return;
+    }
+    if (!card.open) card.showModal();
     byId('update-version').textContent = 'Versão ' + version;
     byId('update-notes').textContent = noteText(state.notes) || 'Uma nova versão do Better Splice está disponível.';
     byId('update-progress').hidden = !busy && status !== 'error';
@@ -28,9 +30,8 @@
     byId('update-meter').value = percent;
     byId('update-start').hidden = busy;
     byId('update-start').textContent = status === 'error' ? 'Tentar novamente' : 'Atualizar agora';
-    byId('update-dismiss').hidden = busy;
   }
-  byId('update-dismiss').onclick = () => { dismissed = card.dataset.version; card.hidden = true; };
+  card.addEventListener('cancel',event => event.preventDefault());
   byId('update-start').onclick = () => ui.startUpdate().then(render).catch(console.error);
   ui.onUpdateStatus(render);
   ui.updateState().then(render).catch(console.error);

@@ -722,10 +722,23 @@ $('#open-folder').onclick = async () => {
 };
 function setTheme(theme) {
   document.body.dataset.theme = theme;
-  window.betterSplice?.setWindowTheme(theme).catch(error => console.error(error));
   $('#theme-label').textContent = theme === 'light' ? 'Tema escuro' : 'Tema claro';
 }
 setTheme('dark');
+function updateWindowControls(maximized) {
+  if (typeof maximized !== 'boolean') return;
+  const control = $('#window-maximize');
+  control.querySelector('.icon-maximize').toggleAttribute('hidden',maximized);
+  control.querySelector('.icon-restore').toggleAttribute('hidden',!maximized);
+  control.title = maximized ? 'Restaurar janela' : 'Maximizar';
+  control.setAttribute('aria-label',control.title);
+}
+for (const [id,command] of [
+  ['window-minimize','minimize'],['window-maximize','toggle-maximize'],['window-close','close']
+]) {
+  $('#' + id).onclick = () => window.betterSplice?.windowCommand(command).then(updateWindowControls).catch(console.error);
+}
+window.betterSplice?.onWindowMaximized(updateWindowControls);
 $('#theme').onclick = () => setTheme(document.body.dataset.theme === 'light' ? 'dark' : 'light');
 $('#home').onclick = () => {
   show('library','home');

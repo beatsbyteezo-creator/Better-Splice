@@ -1,7 +1,12 @@
 [hidden] { display:none !important; }
-.native-titlebar { height:30px; display:flex; align-items:center; gap:7px; padding:0 10px; background:#10151a; color:#e8f0f3; user-select:none; -webkit-app-region:drag; font-size:11px; }
+.native-titlebar { height:30px; display:flex; align-items:center; gap:7px; padding:0 0 0 10px; background:transparent; color:inherit; user-select:none; -webkit-app-region:drag; font-size:11px; }
 .native-titlebar img { width:15px; height:15px; border-radius:3px; }
-body[data-theme="light"] .native-titlebar { background:#f2f4f5; color:#26323c; }
+.window-controls { display:flex; height:100%; margin-left:auto; -webkit-app-region:no-drag; }
+.window-controls button { display:grid; place-items:center; width:45px; padding:0; background:transparent; color:inherit; border:0; transition:background .16s,color .16s; }
+.window-controls svg { width:14px; height:14px; fill:none; stroke:currentColor; stroke-width:1.55; stroke-linecap:round; stroke-linejoin:round; }
+.window-controls button:hover { background:#8b9ca128; }
+.window-controls #window-close:hover { background:#683536; color:#ffddd8; }
+.window-controls button:focus-visible { outline:1px solid currentColor; outline-offset:-3px; }
 body.studio .app-layout { height:calc(100dvh - 30px); }
 body.studio.player-active .app-layout { height:calc(100dvh - 30px - var(--player-dock-reserved-height)); }
 @font-face { font-family:Inter; src:url('/assets/inter.woff2') format('woff2'); font-weight:400 900; font-style:normal; font-display:swap; }
@@ -179,16 +184,19 @@ body.studio .pack-description { display:-webkit-box; -webkit-box-orient:vertical
 .pagination-jump summary::-webkit-details-marker { display:none; }
 .pagination-jump form { position:absolute; z-index:5; right:0; bottom:calc(100% + 6px); display:flex; gap:6px; padding:8px; border-radius:10px; background:var(--studio-surface); box-shadow:0 8px 25px #0005; }
 .pagination-jump input { width:82px; height:33px; }
-#update-card { position:fixed; right:28px; bottom:115px; z-index:1250; width:min(410px,calc(100vw - 36px)); padding:20px; border:1px solid var(--studio-border); border-radius:19px; background:var(--studio-surface); color:inherit; box-shadow:0 22px 65px #0007; animation:better-page-in .28s ease-out; }
+#update-card { position:fixed; inset:0; margin:auto; width:min(620px,calc(100vw - 38px)); max-height:calc(100dvh - 40px); padding:clamp(22px,5vw,39px); border:1px solid var(--studio-border); border-radius:24px; background:var(--studio-surface); color:inherit; box-shadow:0 22px 85px #000a; animation:better-page-in .28s ease-out; }
+#update-card::backdrop { background:#070c12a8; backdrop-filter:blur(9px); }
 .update-heading { display:flex; align-items:center; gap:10px; }
 .update-heading > div { flex:1; }
 .update-heading h2,.update-heading p { margin:0; }
-.update-heading h2 { font-size:20px; }
+.update-heading h2 { font-size:clamp(24px,4vw,32px); }
 .update-heading p { color:var(--studio-muted); margin-top:3px; }
-#update-dismiss { color:inherit; background:transparent; font-size:22px; }
-#update-notes { white-space:pre-line; overflow:auto; max-height:190px; color:var(--studio-muted); margin:15px 0; line-height:1.5; font-size:13px; }
+#update-requirement { margin:21px 0 0; line-height:1.5; }
+#update-notes { white-space:pre-line; overflow:auto; max-height:min(235px,30dvh); color:var(--studio-muted); margin:18px 0; line-height:1.6; font-size:14px; scrollbar-width:thin; }
 #update-progress > div { display:flex; justify-content:space-between; gap:12px; font-size:12px; }
-#update-meter { width:100%; height:7px; border:0; border-radius:8px; accent-color:var(--studio-accent); }
+#update-meter { appearance:none; width:100%; height:7px; border:0; border-radius:8px; }
+#update-meter::-webkit-progress-bar { border-radius:8px; background:#8b9ca12e; }
+#update-meter::-webkit-progress-value { border-radius:8px; background:linear-gradient(90deg,#539c97,#8fe5d0); }
 .studio #update-start { background:var(--studio-accent); color:#0e252c; font-weight:750; margin-top:14px; }
 @media (max-width:830px) {
   .pagination-pages { order:2; flex-basis:100%; }
