@@ -233,6 +233,7 @@ if (!app.requestSingleInstanceLock()) {
       if (quitting || !tray || tray.isDestroyed()) return;
       event.preventDefault();
       if (signInWindow && !signInWindow.isDestroyed()) signInWindow.hide();
+      window.webContents.send('pause-window-audio');
       window.hide();
     });
     window.on('session-end',() => { quitting = true; });
@@ -279,9 +280,6 @@ if (!app.requestSingleInstanceLock()) {
       });
     }
     window.removeMenu();
-    for (const event of ['hide','minimize']) {
-      window.on(event,() => window.webContents.send('pause-window-audio'));
-    }
     for (const event of ['maximize','unmaximize','enter-full-screen','leave-full-screen']) {
       window.on(event,() => window.webContents.send('window-maximized',window.isMaximized() || window.isFullScreen()));
     }

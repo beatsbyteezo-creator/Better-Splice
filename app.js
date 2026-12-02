@@ -506,20 +506,7 @@ function playPackPreview(pack) {
   const preview = {id:pack.id,name:pack.name,packPreview:pack.preview};
   playSample(preview,pack,[preview]);
 }
-function stopPackPreview() {
-  if (!playingSample?.packPreview) return;
-  audio.pause();
-  audio.removeAttribute('src');
-  audio.load();
-  playingSample = null;
-  playerSamples = [];
-  dock.classList.add('hidden');
-  document.body.classList.remove('player-active','player-dock-visible');
-}
 window.betterSplice?.onWindowAudioPause(() => audio.pause());
-document.addEventListener('visibilitychange',() => {
-  if (document.hidden) audio.pause();
-});
 function skip(delta) {
   const index = playerSamples.findIndex(sample => sample.id === playingSample?.id);
   const next = playerSamples[index + delta];
@@ -665,7 +652,6 @@ function fileRow(sample, pack, queue) {
   return row;
 }
 async function openPack(pack,page = 1) {
-  stopPackPreview();
   if (activeView !== 'details') packReturn = {view:activeView,sidebar:activeSidebar,scroll:$('.shell').scrollTop,focus:document.activeElement};
   const details = $('#details');
   for (const wave of details.querySelectorAll('canvas')) visibleWaves.unobserve(wave);

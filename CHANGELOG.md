@@ -1,4 +1,9 @@
-# Better Splice 1.2.5
+# Better Splice 1.2.6
+
+- A prévia continua tocando ao entrar no pack e ao minimizar a janela.
+- Fechar pelo X para recolher o app à bandeja pausa o áudio.
+
+## 1.2.5
 
 - Setas independentes e rolagem suave nas prateleiras de destaques e lançamentos.
 - Prévia na capa dos packs que têm áudio de demonstração. O player aparece ao dar play e a prévia para ao entrar no pack.
