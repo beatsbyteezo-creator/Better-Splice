@@ -25,10 +25,13 @@ let library = { favorites:[],history:[] };
 let downloadedSamples = new Set();
 const seenPacks = new Set();
 let shelvesRequest = 0;
+const recentRefreshInterval = 60000;
+let lastRecentCheck = 0;
+let recentCheckRunning = false;
 let previewWarmTimer;
 const waveSeries = new Map();
 const previewWaves = new Map();
-const waveShapes = new WeakMap();
+const waveLayers = new WeakMap();
 let waveFrame;
 let paintedRow;
 
@@ -223,6 +226,7 @@ function cover(pack, className) {
 }
 function card(pack) {
   const result = item('article','','catalog-card');
+  result.dataset.packId = pack.id;
   const target = button('',() => openPack(pack),'catalog-open catalog-cover-button');
   target.setAttribute('aria-label','Abrir pack ' + pack.name);
   const media = item('span','','catalog-media');
@@ -254,12 +258,16 @@ function render(refresh) {
   fillShelf('shelf',featured ? entries.slice(0,14) : []);
   if (featured) loadRecentShelf(refresh);
   else $('#new-shelf').hidden = true;
-  $('#status').textContent = entries.length + ' nesta página · ' + number.format(current.total) + ' packs no Splice' +
+  renderCatalogStatus();
+}
+function renderCatalogStatus() {
+  $('#status').textContent = current.packs.length + ' nesta página · ' + number.format(current.total) + ' packs no Splice' +
     (!searchTerm && !$('#genre').value ? ' · ' + number.format(seenPacks.size) + ' packs carregados nesta sessão' : '');
 }
 async function loadRecentShelf(refresh = false) {
   const navigation = request;
   const attempt = ++shelvesRequest;
+  lastRecentCheck = Date.now();
   try {
     const result = await api('packs?' + new URLSearchParams({page:1,sort:'recency',refresh:Number(refresh)}));
     if (navigation !== request || attempt !== shelvesRequest) return;
@@ -267,6 +275,58 @@ async function loadRecentShelf(refresh = false) {
     $('#new-shelf').hidden = !result.packs.length;
   } catch {
     if (navigation === request && !$('#new-list').children.length) $('#new-shelf').hidden = true;
+  }
+}
+async function refreshRecentCatalog() {
+  if (document.hidden || activeView !== 'library' || searchTerm || $('#genre').value ||
+      recentCheckRunning || Date.now() - lastRecentCheck < recentRefreshInterval ||
+      $('#status').getAttribute('aria-busy') === 'true') return;
+  const sort = $('#sort').value;
+  const recent = sort === 'recency';
+  const key = JSON.stringify(['','',sort]);
+  if ((sort && !recent) || (catalogKey === key && current.page !== 1)) return;
+  const navigation = request;
+  lastRecentCheck = Date.now();
+  recentCheckRunning = true;
+  try {
+    const data = await api('packs?page=1&sort=recency&refresh=1');
+    if (navigation !== request) return;
+    const container = recent ? $('#grid') : $('#new-list');
+    const packs = recent ? data.packs : data.packs.slice(0,14);
+    const samePacks = container.children.length === packs.length &&
+      packs.every((pack,index) => container.children[index].dataset.packId === pack.id);
+    if (!samePacks) {
+      const cards = new Map(Array.from(container.children,child => [child.dataset.packId,child]));
+      for (const [index,pack] of packs.entries()) {
+        const node = cards.get(pack.id) || card(pack);
+        const at = container.children[index];
+        if (node !== at) container.insertBefore(node,at || null);
+      }
+      while (container.children.length > packs.length) container.lastElementChild.remove();
+    }
+    if (recent) {
+      const previous = catalogKey === key ? current : undefined;
+      current = data;
+      catalogKey = key;
+      for (const pack of packs) seenPacks.add(pack.id);
+      if (previous?.pages !== data.pages) {
+        renderPagination($('#catalog-pagination'),1,data.pages,openPage);
+      }
+      if (!packs.length && !container.children.length) {
+        container.append(item('p','Nenhum pack encontrado.','muted'));
+      }
+      if (!samePacks || previous?.total !== data.total) renderCatalogStatus();
+    } else {
+      $('#new-shelf').hidden = !packs.length;
+      if (!samePacks) {
+        shelfPositions.delete(container);
+        requestAnimationFrame(() => updateShelfControls(container));
+      }
+    }
+  } catch {
+    // Keep the visible catalog and retry on the next check.
+  } finally {
+    recentCheckRunning = false;
   }
 }
 function showError(message, retry) {
@@ -296,6 +356,7 @@ async function openPage(page, refresh = false) {
   loading($('#status'),'Carregando página ' + page + '…');
   $('#library').classList.add('page-loading');
   try {
+    if (page === 1 && !genre && !searchTerm && sort === 'recency') lastRecentCheck = Date.now();
     const data = await api('packs?' + new URLSearchParams({page,genre,q:searchTerm,sort,refresh:Number(refresh)}));
     if (id !== request) return;
     current = data;
@@ -568,71 +629,69 @@ function loadPreviewWave(url) {
   return pending;
 }
 function drawWave(canvas, values, progress) {
-  const context = canvas.getContext('2d');
   const width = canvas.clientWidth;
   const height = canvas.clientHeight;
   if (!width || !height) return;
   const density = window.devicePixelRatio || 1;
   const pixelWidth = Math.round(width * density), pixelHeight = Math.round(height * density);
+  const position = Math.round(pixelWidth * progress);
+  const light = document.body.dataset.theme === 'light';
+  let layers = waveLayers.get(canvas);
+  if (!layers || layers.values !== values || layers.width !== width || layers.height !== height ||
+      layers.density !== density || layers.light !== light) {
+    const mid = height / 2;
+    const shape = new Path2D();
+    if (values.length) {
+      const count = Math.max(2,Math.min(values.length,Math.floor(width / 2)));
+      const step = width / count;
+      for (let index = 0; index < count; index++) {
+        const start = Math.floor(index * values.length / count);
+        const end = Math.max(start + 1,Math.floor((index + 1) * values.length / count));
+        let amplitude = 0;
+        for (let i = start; i < end; i++) amplitude = Math.max(amplitude,values[i] || 0);
+        const half = Math.max(.6,amplitude * (mid - 2));
+        const bar = Math.max(.6,step * .76);
+        shape.roundRect(index * step,mid - half,bar,half * 2,Math.min(bar / 2,.8));
+      }
+    } else {
+      shape.rect(0,mid - 1,width,2);
+    }
+    function raster(color) {
+      const layer = document.createElement('canvas');
+      layer.width = pixelWidth;
+      layer.height = pixelHeight;
+      const context = layer.getContext('2d');
+      context.scale(density,density);
+      context.fillStyle = color;
+      context.fill(shape);
+      return layer;
+    }
+    layers = {values,width,height,density,light,position:-1,
+      idle:raster(light ? '#798991' : '#87939c'),
+      played:null,raster};
+    waveLayers.set(canvas,layers);
+  }
   if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) {
     canvas.width = pixelWidth;
     canvas.height = pixelHeight;
+    layers.position = -1;
   }
-  context.setTransform(density,0,0,density,0,0);
-  context.clearRect(0,0,width,height);
-  if (!values.length) {
-    const middle = height / 2;
-    context.fillStyle = document.body.dataset.theme === 'light' ? '#798991' : '#62717c';
-    context.fillRect(0,middle - 1,width,2);
-    if (progress > 0) {
-      const position = width * progress;
-      context.fillStyle = document.body.dataset.theme === 'light' ? '#263840' : '#f0f2f5';
-      context.fillRect(0,middle - 1,position,2);
-      context.beginPath();
-      context.arc(Math.min(width - 3,Math.max(3,position)),middle,3,0,2 * Math.PI);
-      context.fill();
-    }
-    return;
+  if (layers.position === position) return;
+  layers.position = position;
+  const context = canvas.getContext('2d');
+  context.clearRect(0,0,pixelWidth,pixelHeight);
+  if (position < pixelWidth) {
+    const rest = pixelWidth - position;
+    context.drawImage(layers.idle,position,0,rest,pixelHeight,position,0,rest,pixelHeight);
   }
-  let geometry = waveShapes.get(canvas);
-  if (!geometry || geometry.values !== values || geometry.width !== width || geometry.height !== height) {
-    const mid = height / 2;
-    const shape = new Path2D();
-    const count = Math.max(2,Math.min(values.length,Math.floor(width / 2)));
-    const step = width / count;
-    for (let index = 0; index < count; index++) {
-      const start = Math.floor(index * values.length / count);
-      const end = Math.max(start + 1,Math.floor((index + 1) * values.length / count));
-      let amplitude = 0;
-      for (let i = start; i < end; i++) amplitude = Math.max(amplitude,values[i] || 0);
-      const half = Math.max(.6,amplitude * (mid - 2));
-      const bar = Math.max(.6,step * .76);
-      shape.roundRect(index * step,mid - half,bar,half * 2,Math.min(bar / 2,.8));
-    }
-    geometry = { values,width,height,shape };
-    waveShapes.set(canvas,geometry);
-  }
-  const { shape } = geometry;
-  context.fillStyle = document.body.dataset.theme === 'light' ? '#798991' : '#87939c';
-  context.fill(shape);
-  if (progress) {
-    const position = width * progress;
-    context.save();
-    context.clip(shape);
-    const gradient = context.createLinearGradient(0,0,Math.max(1,position),0);
-    gradient.addColorStop(0,'#c4c8ce');
-    gradient.addColorStop(.85,'#e5e7eb');
-    gradient.addColorStop(1,'#fff');
-    context.fillStyle = gradient;
-    context.fillRect(0,0,position,height);
-    context.restore();
-    if (progress < 1) {
-      context.fillStyle = '#f8f9fb';
-      context.shadowColor = '#ffffff8a';
-      context.shadowBlur = 6;
-      context.fillRect(position - .5,3,1,height - 6);
-      context.shadowBlur = 0;
-    }
+  if (position > 0) {
+    layers.played ??= layers.raster(light ? '#263840' : '#e5e7eb');
+    context.drawImage(layers.played,0,0,position,pixelHeight,0,0,position,pixelHeight);
+    const inset = Math.round(3 * density);
+    context.globalAlpha = Math.min(1,(pixelWidth - position) / Math.max(1,8 * density));
+    context.fillStyle = light ? '#263840' : '#f8f9fb';
+    context.fillRect(position - 1,inset,Math.max(1,density),Math.max(0,pixelHeight - 2 * inset));
+    context.globalAlpha = 1;
   }
 }
 function playerDuration() {
@@ -642,7 +701,7 @@ function playerDuration() {
 function paintPlayerWave() {
   if (dock.classList.contains('hidden')) return;
   const duration = playerDuration();
-  const elapsed = duration ? Math.min(audio.currentTime,duration) : audio.currentTime;
+  const elapsed = duration ? (audio.ended ? duration : Math.min(audio.currentTime,duration)) : audio.currentTime;
   const progress = duration ? elapsed / duration : 0;
   drawWave(playerWave,peaks,progress);
   const scope = activeView === 'details' ? $('#details') : $('#search-results');
@@ -838,7 +897,8 @@ playerWave.onkeydown = event => {
   seek(positions[event.key]);
 };
 new ResizeObserver(paintPlayerWave).observe(playerWave);
-for (const event of ['timeupdate','loadedmetadata','emptied','seeking','seeked']) audio.addEventListener(event,paintPlayerWave);
+for (const event of ['loadedmetadata','emptied','seeking','seeked']) audio.addEventListener(event,paintPlayerWave);
+audio.addEventListener('timeupdate',() => { if (waveFrame == null) paintPlayerWave(); });
 audio.addEventListener('playing',() => {
   if (waveFrame === undefined || waveFrame === null) advanceWave();
 });
@@ -847,7 +907,10 @@ for (const event of ['pause','ended','error','waiting']) audio.addEventListener(
   waveFrame = null;
   paintPlayerWave();
 });
-audio.addEventListener('waiting',() => { if (!audio.paused) dock.classList.add('is-buffering'); });
+audio.addEventListener('waiting',() => {
+  const duration = playerDuration();
+  if (!audio.paused && (!duration || duration - audio.currentTime > .12)) dock.classList.add('is-buffering');
+});
 for (const event of ['playing','pause','ended','error']) audio.addEventListener(event,() => dock.classList.remove('is-buffering'));
 for (const event of ['play','pause','ended']) {
   audio.addEventListener(event, () => {
@@ -1238,7 +1301,7 @@ $('#new-releases').onclick = () => {
   $('#filter').value = searchTerm = '';
   $('#genre').value = '';
   $('#sort').value = 'recency';
-  runSearch();
+  runSearch(1,true);
 };
 $('#settings').onclick = settings;
 $('#favorites').onclick = () => {
@@ -1360,6 +1423,9 @@ openPage(1).finally(() => {
   loader.setAttribute('aria-hidden','true');
   setTimeout(() => loader.remove(),240);
 });
+setInterval(refreshRecentCatalog,5000);
+window.addEventListener('focus',refreshRecentCatalog);
+document.addEventListener('visibilitychange',refreshRecentCatalog);
 if (window.betterSplice) {
   Promise.all([window.betterSplice.shouldShowWelcome(),window.betterSplice.refreshSpliceAccess()])
     .then(async ([firstStart,access]) => {

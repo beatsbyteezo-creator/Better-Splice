@@ -1,4 +1,9 @@
-# Better Splice 1.2.14
+# Better Splice 1.2.15
+
+- O Início e a primeira página de Lançamentos buscam novos packs automaticamente cerca de uma vez por minuto enquanto a tela está visível.
+- O player reaproveita o desenho da forma de onda durante a reprodução e suaviza a chegada do indicador ao fim da prévia.
+
+## 1.2.14
 
 - Durante a reprodução, a forma de onda na lista de samples e no player inferior é gerada a partir da própria prévia de áudio.
 - A reprodução pode começar enquanto o desenho da forma de onda é preparado.
