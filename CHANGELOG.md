@@ -1,4 +1,8 @@
-# Better Splice 1.2.9
+# Better Splice 1.2.10
+
+- Os menus dos filtros de cada pack agora usam o fundo, o texto e o destaque do tema claro ou escuro do app.
+
+## 1.2.9
 
 - Filtros por instrumento, gênero, tonalidade, BPM, tipo e tags com base nos samples de cada pack.
 - Os filtros podem ser combinados com a busca por nome e valem para todas as páginas carregadas.

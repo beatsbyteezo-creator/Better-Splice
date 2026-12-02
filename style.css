@@ -139,8 +139,8 @@ body.studio[data-theme="dark"] { background:radial-gradient(ellipse at 64% -35%,
 .results-heading h2 { margin:0; }
 .results-heading label { color:var(--studio-muted); font-size:12px; }
 .results-heading select { color:inherit; padding:8px; border-radius:8px; border:1px solid var(--studio-border); background:var(--studio-surface); }
-.studio[data-theme="dark"] :is(#sort,#genre) { color-scheme:dark; }
-.studio[data-theme="light"] :is(#sort,#genre) { color-scheme:light; }
+.studio[data-theme="dark"] :is(#sort,#genre,.pack-filter-field select) { color-scheme:dark; }
+.studio[data-theme="light"] :is(#sort,#genre,.pack-filter-field select) { color-scheme:light; }
 
 .pack-filters {
   display: grid;
@@ -165,7 +165,33 @@ body.studio[data-theme="dark"] { background:radial-gradient(ellipse at 64% -35%,
   font: inherit;
 }
 .pack-filter-field select { height: 34px; max-width: 180px; }
-.studio[data-theme="light"] .pack-filter-field select { color-scheme: light; }
+.pack-filter-field option {
+  background: var(--studio-surface);
+  color: var(--studio-menu-text);
+}
+@supports (appearance: base-select) {
+  .pack-filter-field select,
+  .pack-filter-field select::picker(select) { appearance: base-select; }
+  .pack-filter-field select { align-items: center; cursor: pointer; }
+  .pack-filter-field select::picker(select) {
+    margin-block: 4px;
+    max-height: 260px;
+    padding: 4px;
+    border: 1px solid var(--studio-border);
+    border-radius: 9px;
+    background: var(--studio-surface);
+    color: var(--studio-menu-text);
+    box-shadow: 0 10px 28px #0003;
+  }
+  .pack-filter-field option {
+    padding: 7px 10px;
+    border-radius: 5px;
+    cursor: pointer;
+  }
+  .pack-filter-field option:is(:checked,:hover,:focus-visible) {
+    background: color-mix(in srgb, var(--studio-accent) 17%, var(--studio-surface));
+  }
+}
 .pack-filter-tag { font-size: 12px; cursor: pointer; }
 .pack-filter-tag:hover, .pack-filter-tag[aria-pressed="true"] {
   background: color-mix(in srgb, var(--accent) 22%, transparent);
