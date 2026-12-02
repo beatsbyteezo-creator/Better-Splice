@@ -1,0 +1,33 @@
+name: Publicar Better Splice
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - name: Verificar versão
+        shell: pwsh
+        run: |
+          $version = node -p "require('./package.json').version"
+          if ($env:GITHUB_REF_NAME -ne "v$version") { throw 'A tag precisa corresponder à versão do app.' }
+      - run: npm ci
+      - run: npm run build:win
+      - name: Publicar release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $files = @(Get-ChildItem release -File | Where-Object { $_.Name -eq 'latest.yml' -or $_.Name -like 'Better-Splice-Setup-*' } | ForEach-Object FullName)
+          if ($files.Count -ne 3) { throw 'Instalador, bloco diferencial ou manifesto ausente.' }
+          gh release create $env:GITHUB_REF_NAME @files --verify-tag --title "Better Splice $env:GITHUB_REF_NAME" --notes-file CHANGELOG.md
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }

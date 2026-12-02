@@ -1,0 +1,835 @@
+const $ = selector => document.querySelector(selector);
+const audio = $('audio');
+const number = new Intl.NumberFormat('pt-BR');
+let current;
+let request = 0;
+const dock = $('#bottom-player');
+const playerWave = $('#bottom-player-waveform');
+const playerToggle = $('#bottom-player-toggle');
+let playerSamples = [];
+let playerPack;
+let playingSample;
+let peaks = [];
+let downloadTimer;
+let activeDownload;
+let searchTerm = '';
+let searchMode = 'samples';
+let activeView = 'library';
+let activeSidebar = 'home';
+let packReturn;
+let library = { favorites:[],history:[] };
+let downloadedSamples = new Set();
+const seenPacks = new Set();
+let shelvesRequest = 0;
+let previewWarmTimer;
+const waveSeries = new Map();
+const waveShapes = new WeakMap();
+let waveFrame;
+let paintedRow;
+
+function item(tag, text, className) {
+  const node = document.createElement(tag);
+  if (text) node.textContent = text;
+  if (className) node.className = className;
+  return node;
+}
+function button(text, onClick, className) {
+  const node = item('button', text, className);
+  node.type = 'button';
+  node.onclick = onClick;
+  return node;
+}
+function renderPagination(nav,page,pages,go) {
+  nav.replaceChildren();
+  nav.hidden = pages <= 1;
+  if (pages <= 1) return nav;
+  const links = item('div','','pagination-pages');
+  const previous = button('← Anterior',() => go(page - 1),'pagination-direction');
+  const next = button('Próxima →',() => go(page + 1),'pagination-direction');
+  previous.disabled = page === 1;
+  next.disabled = page >= pages;
+  const first = Math.floor((page - 1) / 10) * 10 + 1;
+  for (let value = first; value <= Math.min(first + 9,pages); value++) {
+    const link = button(number.format(value),() => { if (value !== page) go(value); },'pagination-page');
+    link.setAttribute('aria-label','Página ' + number.format(value));
+    link.dataset.page = String(value);
+    if (value === page) link.setAttribute('aria-current','page');
+    links.append(link);
+  }
+  nav.append(previous,links,next);
+  if (pages > 10) {
+    const jump = item('details','','pagination-jump');
+    const trigger = item('summary','…');
+    trigger.title = 'Ir para uma página · ' + number.format(pages) + ' páginas';
+    trigger.setAttribute('aria-label',trigger.title);
+    const form = item('form');
+    const input = item('input');
+    input.type = 'number';
+    input.min = '1';
+    input.max = String(pages);
+    input.value = String(page);
+    input.required = true;
+    input.setAttribute('aria-label','Número da página');
+    form.append(input,item('button','Ir'));
+    form.onsubmit = event => {
+      event.preventDefault();
+      if (input.valueAsNumber !== page) go(input.valueAsNumber);
+      jump.open = false;
+    };
+    jump.append(trigger,form);
+    links.append(jump);
+  }
+  return nav;
+}
+function notice(message = '') { $('#notice').textContent = message; }
+function loading(target, message) {
+  const indicator = item('span','','studio-loader');
+  const spinner = item('span','','sweep-line');
+  spinner.setAttribute('aria-hidden','true');
+  indicator.append(spinner,item('span',message));
+  target.replaceChildren(indicator);
+  target.setAttribute('aria-busy','true');
+}
+function dismissDownload() {
+  const toast = $('#download-status');
+  clearTimeout(downloadTimer);
+  toast.classList.add('is-leaving');
+  downloadTimer = setTimeout(() => { toast.classList.add('hidden'); toast.classList.remove('is-leaving'); },700);
+}
+$('#dismiss-download-status').onclick = dismissDownload;
+$('#cancel-preview').onclick = () => activeDownload?.abort();
+function downloadStatus(message, cover, state) {
+  clearTimeout(downloadTimer);
+  const toast = $('#download-status');
+  const art = $('#download-artwork');
+  const progress = $('#download-progress-bar');
+  $('#download-message').textContent = message;
+  art.classList.toggle('hidden', !cover);
+  if (cover) art.src = cover;
+  toast.classList.remove('hidden','is-leaving');
+  toast.classList.toggle('has-artwork',Boolean(cover));
+  toast.classList.toggle('success',state === 'saved');
+  toast.setAttribute('aria-busy',String(state === 'downloading'));
+  progress.classList.toggle('hidden',state !== 'downloading');
+  $('#cancel-preview').classList.toggle('hidden',state !== 'downloading');
+  if (state !== 'downloading') downloadTimer = setTimeout(dismissDownload,3600);
+}
+async function api(route, options) {
+  const response = await fetch('/api/' + route, options);
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.error || 'O conteúdo está indisponível.');
+  return data;
+}
+function show(name, active) {
+  const sequence = ++request;
+  clearTimeout(previewWarmTimer);
+  activeView = name;
+  activeSidebar = active;
+  for (const id of ['library','details','preferences','favorites-view']) $('#' + id).hidden = id !== name;
+  for (const id of ['home','browse','new-releases','settings','favorites']) $('#' + id).classList.toggle('is-active', id === active);
+  document.body.classList.toggle('pack-view-active',name === 'details');
+  notice();
+  $('.shell').scrollTop = 0;
+  return sequence;
+}
+function applyLibrary(state) {
+  library = state;
+  downloadedSamples = new Set(state.history.map(entry => entry.sampleId));
+  for (const control of document.querySelectorAll('.library-favorite')) updateFavorite(control);
+  for (const badge of document.querySelectorAll('.downloaded-badge')) {
+    badge.hidden = !downloadedSamples.has(badge.dataset.sample);
+  }
+}
+function updateFavorite(control) {
+  const saved = library.favorites.some(entry => entry.type === control.dataset.type && entry.id === control.dataset.id);
+  control.textContent = saved ? '♥' : '♡';
+  control.setAttribute('aria-pressed',String(saved));
+  control.title = saved ? 'Remover dos favoritos' : 'Adicionar aos favoritos';
+  control.setAttribute('aria-label',control.title + ' · ' + control.dataset.name);
+}
+function favoriteButton(type,record) {
+  const control = button('',async () => {
+    control.disabled = true;
+    try {
+      const state = await api('favorite',{method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({type,id:record.id,selected:control.getAttribute('aria-pressed') !== 'true'})});
+      applyLibrary(state);
+      if (activeView === 'favorites-view') renderFavorites();
+    } catch (error) { notice(error.message); }
+    finally { control.disabled = false; }
+  },'library-favorite');
+  control.dataset.type = type;
+  control.dataset.id = record.id;
+  control.dataset.name = record.name;
+  updateFavorite(control);
+  return control;
+}
+function renderFavorites() {
+  const content = $('#favorite-content');
+  const packs = library.favorites.filter(entry => entry.type === 'pack');
+  const samples = library.favorites.filter(entry => entry.type === 'sample');
+  const grid = item('div','','catalog-list');
+  grid.append(...packs.map(entry => card(entry.pack)));
+  const list = item('div','','local-list');
+  for (const {sample,locator} of samples) {
+    const row = item('article','','local-record');
+    const details = item('div');
+    details.append(item('strong',sample.name),item('p',sample.packName || locator.pack?.name || sample.category,'muted'));
+    const listen = button('Ouvir prévia',async () => {
+      listen.disabled = true;
+      try {
+        const fresh = await api('favorite-sample?id=' + encodeURIComponent(sample.id));
+        if (!fresh.hasPreview) throw new Error('Este favorito está sem prévia disponível.');
+        playSample(fresh,{name:sample.packName || locator.pack?.name || 'Splice',image:sample.image || locator.pack?.image},[fresh]);
+      } catch (error) { notice(error.message); }
+      finally { listen.disabled = false; }
+    },'destination-button');
+    row.append(details,listen,favoriteButton('sample',sample));
+    list.append(row);
+  }
+  content.replaceChildren(item('h2','Packs'),packs.length ? grid : item('p','Nenhum pack salvo.','muted'),
+    item('h2','Samples'),samples.length ? list : item('p','Nenhum sample salvo.','muted'));
+}
+function renderHistory() {
+  const list = $('#history-list');
+  const date = new Intl.DateTimeFormat('pt-BR',{dateStyle:'short',timeStyle:'short'});
+  const records = library.history.map(entry => {
+    const row = item('article','','local-record');
+    const details = item('div');
+    details.append(item('strong',entry.name),item('p',[entry.pack,entry.category,date.format(new Date(entry.savedAt))].filter(Boolean).join(' · '),'muted'));
+    row.append(details,button('Abrir na pasta',async () => {
+      try { await window.betterSplice.revealDownload(entry.id); }
+      catch (error) { notice(error.message.replace(/^.*?Error: /,'')); }
+    },'destination-button'));
+    return row;
+  });
+  list.replaceChildren(...(records.length ? records : [item('p','Nenhum download registrado ainda.','muted')]));
+}
+function cover(pack, className) {
+  if (!pack.image) return item('span','♪',className + ' sample-cover-fallback');
+  const image = item('img','',className);
+  image.src = pack.image;
+  image.alt = '';
+  image.loading = 'lazy';
+  return image;
+}
+function card(pack) {
+  const result = item('article','','catalog-card');
+  const target = button('',() => openPack(pack),'catalog-open catalog-cover-button');
+  target.setAttribute('aria-label','Abrir pack ' + pack.name);
+  const media = item('span','','catalog-media');
+  media.append(cover(pack,'catalog-cover'));
+  target.append(media);
+  const details = button('',() => openPack(pack),'catalog-open catalog-card-body');
+  details.append(item('span',pack.name,'catalog-pack-title'));
+  if (pack.genre) {
+    const genres = item('span','','catalog-meta');
+    genres.append(item('span',pack.genre));
+    details.append(genres);
+  }
+  result.append(target,favoriteButton('pack',pack),details,item('div',pack.maker,'catalog-card-footer'));
+  return result;
+}
+function render(refresh) {
+  const entries = current.packs;
+  $('#grid').replaceChildren(...entries.map(card));
+  const featured = current.page === 1 && !$('#genre').value && !searchTerm && !$('#sort').value;
+  $('#featured').hidden = !featured;
+  $('#shelf').replaceChildren(...(featured ? entries.slice(0,7).map(card) : []));
+  if (featured) loadRecentShelf(refresh);
+  else $('#new-shelf').hidden = true;
+  $('#status').textContent = entries.length + ' nesta página · ' + number.format(current.total) + ' packs no Splice' +
+    (!searchTerm && !$('#genre').value ? ' · ' + number.format(seenPacks.size) + ' packs carregados nesta sessão' : '');
+}
+async function loadRecentShelf(refresh = false) {
+  const navigation = request;
+  const attempt = ++shelvesRequest;
+  try {
+    const result = await api('packs?' + new URLSearchParams({page:1,sort:'recency',refresh:Number(refresh)}));
+    if (navigation !== request || attempt !== shelvesRequest) return;
+    $('#new-list').replaceChildren(...result.packs.slice(0,12).map(card));
+    $('#new-shelf').hidden = !result.packs.length;
+  } catch {
+    if (navigation === request && !$('#new-list').children.length) $('#new-shelf').hidden = true;
+  }
+}
+function showError(message, retry) {
+  $('#status').replaceChildren(item('span',message),button('Tentar novamente',retry,'destination-button'));
+}
+async function openPage(page, refresh = false) {
+  const id = ++request;
+  $('#grid').hidden = false;
+  const results = $('#search-results');
+  for (const wave of results.querySelectorAll('canvas')) visibleWaves.unobserve(wave);
+  results.replaceChildren();
+  results.hidden = true;
+  $('#controls').hidden = false;
+  $('#catalog-pagination').hidden = true;
+  $('#results-title').textContent = $('#sort').value === 'recency' ? 'Packs recentes' : 'Catálogo de packs';
+  if (searchTerm || $('#sort').value || $('#genre').value || page > 1) $('#new-shelf').hidden = true;
+  loading($('#status'),'Carregando página ' + page + '…');
+  $('#library').classList.add('page-loading');
+  try {
+    const data = await api('packs?' + new URLSearchParams({page,genre:$('#genre').value,q:searchTerm,sort:$('#sort').value,refresh:Number(refresh)}));
+    if (id !== request) return;
+    current = data;
+    for (const pack of data.packs) seenPacks.add(pack.id);
+    renderPagination($('#catalog-pagination'),data.page,data.pages,openPage);
+    render(refresh);
+    $('.shell').scrollTop = 0;
+  } catch (error) {
+    if (id === request) showError(error.message,() => openPage(page,true));
+  } finally {
+    if (id === request) finishLoading($('#status'));
+  }
+}
+async function runSearch(page = 1, refresh = false) {
+  const term = searchTerm;
+  $('#search-modes').hidden = !term;
+  if (!term || searchMode === 'packs') return openPage(page,refresh);
+  const id = ++request;
+  $('#featured').hidden = true;
+  $('#new-shelf').hidden = true;
+  $('#grid').hidden = true;
+  $('#controls').hidden = true;
+  $('#catalog-pagination').hidden = true;
+  const results = $('#search-results');
+  const sort = $('#sort').value;
+  const key = JSON.stringify([term,sort]);
+  $('#results-title').textContent = 'Resultados de samples';
+  results.hidden = false;
+  if (results.dataset.query !== key) {
+    for (const wave of results.querySelectorAll('canvas')) visibleWaves.unobserve(wave);
+    results.replaceChildren();
+  }
+  loading($('#status'),'Buscando samples para “' + term + '”…');
+  try {
+    const params = new URLSearchParams({q:term,page,sort,probe:0});
+    const data = await api('search-samples?' + params);
+    if (id !== request) return;
+    const queue = data.files.filter(sample => sample.hasPreview);
+    const list = item('div','','sample-list search-sample-list');
+    list.append(...data.files.map(sample => fileRow(sample,{name:sample.packName || 'Splice',image:sample.image},queue)));
+    const official = item('a','Ver todos os resultados no Splice ↗','destination-button');
+    official.href = data.official;
+    official.target = '_blank';
+    official.rel = 'noopener';
+    for (const wave of results.querySelectorAll('canvas')) visibleWaves.unobserve(wave);
+    results.replaceChildren(list);
+    results.dataset.query = key;
+    const report = expanded => {
+      $('#status').textContent = number.format(data.total) + ' resultados no Splice · ' + data.files.length +
+        (expanded ? ' nesta página' : ' na página pública');
+    };
+    function paginate(pages) {
+      official.remove();
+      const pagination = item('nav','','pagination');
+      pagination.setAttribute('aria-label','Paginação dos resultados de samples');
+      results.append(renderPagination(pagination,page,pages,runSearch));
+    }
+    report(data.expanded);
+    if (data.expanded && data.pages > 1) paginate(data.pages);
+    else if (data.total > data.files.length) {
+      results.append(official);
+      const ids = new Set(data.files.map(sample => sample.id));
+      params.set('page','2');
+      api('search-samples?' + params).then(next => {
+        if (id === request && next.files.some(sample => !ids.has(sample.id))) {
+          report(true);
+          paginate(next.pages);
+        }
+      }).catch(() => {});
+    }
+    if (page > 1) $('#results-title').scrollIntoView({block:'nearest'});
+  } catch (error) {
+    if (id === request) showError(error.message,() => runSearch(page));
+  } finally {
+    if (id === request) finishLoading($('#status'));
+  }
+}
+function finishLoading(status) {
+  status.setAttribute('aria-busy','false');
+  $('#library').classList.remove('page-loading');
+}
+const visibleWaves = new IntersectionObserver(entries => {
+  for (const entry of entries) {
+    if (!entry.isIntersecting) continue;
+    const canvas = entry.target;
+    visibleWaves.unobserve(canvas);
+    loadWave(canvas.dataset.id).then(values => {
+      canvas.waveValues = values;
+      drawWave(canvas,values,0);
+      if (canvas.dataset.id === playingSample?.id) paintPlayerWave();
+    }).catch(() => canvas.replaceWith(item('small','Forma de onda indisponível','muted')));
+  }
+});
+function loadWave(id) {
+  if (waveSeries.has(id)) return waveSeries.get(id);
+  const pending = api('wave?id=' + encodeURIComponent(id));
+  if (waveSeries.size >= 160) waveSeries.delete(waveSeries.keys().next().value);
+  waveSeries.set(id,pending);
+  pending.catch(() => { if (waveSeries.get(id) === pending) waveSeries.delete(id); });
+  return pending;
+}
+function drawWave(canvas, values, progress) {
+  const context = canvas.getContext('2d');
+  const width = canvas.clientWidth;
+  const height = canvas.clientHeight;
+  if (!width || !height) return;
+  const density = window.devicePixelRatio || 1;
+  const pixelWidth = Math.round(width * density), pixelHeight = Math.round(height * density);
+  if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) {
+    canvas.width = pixelWidth;
+    canvas.height = pixelHeight;
+  }
+  context.setTransform(density,0,0,density,0,0);
+  context.clearRect(0,0,width,height);
+  let geometry = waveShapes.get(canvas);
+  if (!geometry || geometry.values !== values || geometry.width !== width || geometry.height !== height) {
+    const mid = height / 2;
+    const shape = new Path2D();
+    const count = Math.max(2,Math.min(values.length,Math.floor(width / 2)));
+    const step = width / count;
+    for (let index = 0; index < count; index++) {
+      const start = Math.floor(index * values.length / count);
+      const end = Math.max(start + 1,Math.floor((index + 1) * values.length / count));
+      let amplitude = 0;
+      for (let i = start; i < end; i++) amplitude = Math.max(amplitude,values[i] || 0);
+      const half = Math.max(.6,amplitude * (mid - 2));
+      const bar = Math.max(.6,step * .76);
+      shape.roundRect(index * step,mid - half,bar,half * 2,Math.min(bar / 2,.8));
+    }
+    geometry = { values,width,height,shape };
+    waveShapes.set(canvas,geometry);
+  }
+  const { shape } = geometry;
+  context.fillStyle = document.body.dataset.theme === 'light' ? '#798991' : '#87939c';
+  context.fill(shape);
+  if (progress) {
+    const position = width * progress;
+    context.save();
+    context.clip(shape);
+    const gradient = context.createLinearGradient(0,0,Math.max(1,position),0);
+    gradient.addColorStop(0,'#c4c8ce');
+    gradient.addColorStop(.85,'#e5e7eb');
+    gradient.addColorStop(1,'#fff');
+    context.fillStyle = gradient;
+    context.fillRect(0,0,position,height);
+    context.restore();
+    if (progress < 1) {
+      context.fillStyle = '#f8f9fb';
+      context.shadowColor = '#ffffff8a';
+      context.shadowBlur = 6;
+      context.fillRect(position - .5,3,1,height - 6);
+      context.shadowBlur = 0;
+    }
+  }
+}
+function paintPlayerWave() {
+  if (dock.classList.contains('hidden')) return;
+  const duration = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : (playingSample?.duration || 0) / 1000;
+  const progress = duration ? Math.min(1,audio.currentTime / duration) : 0;
+  drawWave(playerWave,peaks,progress);
+  const scope = activeView === 'details' ? $('#details') : $('#search-results');
+  const row = playingSample && scope.querySelector('canvas[data-id="' + CSS.escape(playingSample.id) + '"]');
+  if (paintedRow && paintedRow !== row) drawWave(paintedRow,paintedRow.waveValues || [],0);
+  if (row) drawWave(row,row.waveValues || peaks,progress);
+  paintedRow = row;
+  const time = seconds => Math.floor(seconds / 60) + ':' + String(Math.floor(seconds % 60)).padStart(2,'0') +
+    (duration > 0 && duration < 10 ? ',' + Math.floor((seconds % 1) * 10) : '');
+  $('#bottom-player-time').textContent = time(audio.currentTime) + ' / ' + time(duration);
+  playerWave.setAttribute('aria-valuenow',String(Math.round(progress * 100)));
+  const index = playerSamples.findIndex(sample => sample.id === playingSample?.id);
+  $('#bottom-player-previous').disabled = index <= 0;
+  $('#bottom-player-next').disabled = index < 0 || index >= playerSamples.length - 1;
+}
+function advanceWave() {
+  waveFrame = null;
+  paintPlayerWave();
+  if (!audio.paused && !audio.ended) waveFrame = requestAnimationFrame(advanceWave);
+}
+function attemptPlay() {
+  dock.classList.add('is-buffering');
+  audio.play().catch(error => {
+    if (error.name !== 'AbortError') {
+      dock.classList.remove('is-buffering');
+      notice('O player do app não conseguiu tocar esta prévia. O botão Baixar MP3 continua disponível.');
+    }
+  });
+}
+function playSample(sample, pack, queue) {
+  const url = new URL('/api/preview?id=' + encodeURIComponent(sample.id),location.href).href;
+  if (audio.src === url && !audio.paused) { audio.pause(); return; }
+  if (queue) playerSamples = queue;
+  playerPack = pack;
+  playingSample = sample;
+  $('#bottom-player-title').textContent = sample.name;
+  $('#bottom-player-subtitle').textContent = sample.packName || pack.name;
+  const image = $('#bottom-player-cover');
+  image.classList.toggle('hidden',!pack.image);
+  $('#bottom-player-cover-fallback').classList.toggle('hidden',Boolean(pack.image));
+  if (pack.image) image.src = pack.image;
+  dock.classList.remove('hidden');
+  document.body.classList.add('player-active');
+  if (audio.src !== url) audio.src = url;
+  peaks = [];
+  paintPlayerWave();
+  if (sample.waveform) loadWave(sample.id).then(values => {
+    if (playingSample === sample) { peaks = values; paintPlayerWave(); }
+  }).catch(() => {});
+  attemptPlay();
+}
+function skip(delta) {
+  const index = playerSamples.findIndex(sample => sample.id === playingSample?.id);
+  const next = playerSamples[index + delta];
+  if (index >= 0 && next) playSample(next,next.packName ? {name:next.packName,image:next.image || playerPack.image} : playerPack);
+}
+$('#bottom-player-previous').onclick = () => skip(-1);
+$('#bottom-player-next').onclick = () => skip(1);
+playerToggle.onclick = () => { if (audio.paused) attemptPlay(); else audio.pause(); };
+$('#bottom-player-repeat').onclick = event => {
+  audio.loop = !audio.loop;
+  event.currentTarget.setAttribute('aria-pressed',String(audio.loop));
+  event.currentTarget.classList.toggle('is-active',audio.loop);
+};
+window.addEventListener('keydown',event => {
+  if (event.key.toLowerCase() !== 'r' || event.repeat || event.ctrlKey || event.altKey || event.metaKey ||
+      dock.classList.contains('hidden') || event.target.closest?.('input, select, textarea, [contenteditable]')) return;
+  $('#bottom-player-repeat').click();
+});
+const volume = $('#bottom-player-volume');
+let volumeChanged = false;
+function updateVolume() {
+  audio.volume = Number(volume.value);
+  volume.style.setProperty('--volume-level',volume.value * 100 + '%');
+}
+volume.oninput = () => { volumeChanged = true; updateVolume(); };
+volume.onchange = () => {
+  volumeChanged = true;
+  updateVolume();
+  api('volume',{method:'POST',headers:{'Content-Type':'application/json'},keepalive:true,body:JSON.stringify({volume:Number(volume.value)})})
+    .catch(error => notice(error.message));
+};
+updateVolume();
+function seek(seconds) {
+  if (!Number.isFinite(audio.duration)) return;
+  audio.currentTime = Math.max(0,Math.min(audio.duration,seconds));
+  paintPlayerWave();
+}
+playerWave.onclick = event => {
+  const rect = playerWave.getBoundingClientRect();
+  seek((event.clientX - rect.left) / rect.width * audio.duration);
+};
+playerWave.onkeydown = event => {
+  const positions = {ArrowLeft:audio.currentTime - 2,ArrowRight:audio.currentTime + 2,Home:0,End:audio.duration};
+  if (!Object.hasOwn(positions,event.key)) return;
+  event.preventDefault();
+  seek(positions[event.key]);
+};
+new ResizeObserver(paintPlayerWave).observe(playerWave);
+for (const event of ['timeupdate','loadedmetadata','emptied']) audio.addEventListener(event,paintPlayerWave);
+audio.addEventListener('playing',() => {
+  if (waveFrame === undefined || waveFrame === null) advanceWave();
+});
+for (const event of ['pause','ended','error']) audio.addEventListener(event,() => {
+  if (waveFrame) cancelAnimationFrame(waveFrame);
+  waveFrame = null;
+  paintPlayerWave();
+});
+audio.addEventListener('waiting',() => { if (!audio.paused) dock.classList.add('is-buffering'); });
+for (const event of ['playing','pause','ended','error']) audio.addEventListener(event,() => dock.classList.remove('is-buffering'));
+for (const event of ['play','pause','ended']) {
+  audio.addEventListener(event, () => {
+    const playing = !audio.paused && !audio.ended;
+    playerToggle.classList.toggle('is-playing',playing);
+    playerToggle.setAttribute('aria-label',playing ? 'Pausar prévia' : 'Reproduzir prévia');
+    for (const control of document.querySelectorAll('.sample-play')) {
+      const active = playing && playingSample?.id === control.dataset.id;
+      control.textContent = active ? 'Ⅱ' : '▶';
+      control.closest('.sample').classList.toggle('is-playing',active);
+    }
+  });
+}
+function fileRow(sample, pack, queue) {
+  const row = item('article','','sample');
+  const play = button('▶',() => playSample(sample,pack,queue),'sample-play');
+  play.disabled = !sample.hasPreview;
+  play.dataset.id = sample.id;
+  play.setAttribute('aria-label','Ouvir prévia de ' + sample.name);
+  if (sample.hasPreview) {
+    const warm = () => {
+      clearTimeout(previewWarmTimer);
+      previewWarmTimer = setTimeout(() => {
+        fetch('/api/preview?id=' + encodeURIComponent(sample.id),{headers:{Range:'bytes=0-63'}})
+          .then(response => response.arrayBuffer()).catch(() => {});
+      }, 220);
+    };
+    play.addEventListener('pointerenter',warm);
+    play.addEventListener('focus',warm);
+    play.addEventListener('pointerleave',() => clearTimeout(previewWarmTimer));
+    play.addEventListener('blur',() => clearTimeout(previewWarmTimer));
+  }
+  const wave = item('canvas','','sample-waveform');
+  wave.width = 288;
+  wave.height = 40;
+  wave.dataset.id = sample.id;
+  wave.setAttribute('aria-label','Forma de onda de ' + sample.name);
+  const waveWrap = item('div','','sample-waveform-wrap');
+  if (sample.waveform) { waveWrap.append(wave); visibleWaves.observe(wave); }
+  const title = item('div','','sample-content');
+  const metadata = item('div','','sample-details');
+  for (const label of [sample.category,sample.bpm && sample.bpm + ' BPM',sample.key,sample.duration && (sample.duration / 1000).toFixed(2) + ' s'].filter(Boolean)) {
+    metadata.append(item('span',label,'sample-detail'));
+  }
+  const downloaded = item('span','Baixado','sample-detail downloaded-badge');
+  downloaded.dataset.sample = sample.id;
+  downloaded.hidden = !downloadedSamples.has(sample.id);
+  metadata.append(downloaded);
+  title.append(item('div',sample.name,'sample-title'),metadata);
+  row.append(play,cover(pack,'sample-cover'),waveWrap,title);
+  const actions = item('div','','sample-actions');
+  actions.append(favoriteButton('sample',sample));
+  if (sample.hasPreview) actions.append(button('Baixar MP3',async event => {
+    if (activeDownload) { notice('Aguarde o download atual ou cancele para baixar outro sample.'); return; }
+    const control = event.currentTarget;
+    const job = new AbortController();
+    activeDownload = job;
+    notice();
+    prepareNotificationSound();
+    control.disabled = true;
+    control.textContent = 'Baixando…';
+    downloadStatus('Baixando ' + sample.name + '…',pack.image,'downloading');
+    try {
+      const saved = await api('save-preview?id=' + encodeURIComponent(sample.id),{method:'POST',signal:job.signal});
+      $('#last-save-path').textContent = saved.file;
+      $('#last-save').hidden = false;
+      if (saved.entry) applyLibrary({...library,history:[saved.entry,...library.history]});
+      if (activeView === 'preferences') renderHistory();
+      downloadStatus('MP3 salvo em ' + saved.file,pack.image,'saved');
+      playNotificationBubble();
+    } catch (error) {
+      downloadStatus(error.name === 'AbortError' ? 'Download cancelado.' : error.message,pack.image,'error');
+    } finally {
+      activeDownload = null;
+      control.disabled = false;
+      control.textContent = 'Baixar MP3';
+    }
+  },'sample-download'));
+  row.append(actions);
+  return row;
+}
+async function openPack(pack,page = 1) {
+  if (activeView !== 'details') packReturn = {view:activeView,sidebar:activeSidebar,scroll:$('.shell').scrollTop,focus:document.activeElement};
+  const details = $('#details');
+  for (const wave of details.querySelectorAll('canvas')) visibleWaves.unobserve(wave);
+  const id = show('details','browse');
+  details.scrollTop = 0;
+  const navigation = item('div','','pack-navigation');
+  navigation.append(button('← Voltar',() => {
+    const previous = packReturn || {view:'library',sidebar:'home',scroll:0};
+    show(previous.view,previous.sidebar);
+    requestAnimationFrame(() => {
+      $('.shell').scrollTop = previous.scroll;
+      if (previous.focus?.isConnected) previous.focus.focus({preventScroll:true});
+    });
+  },'pack-back-button'));
+  const head = item('article','','pack-head is-loading');
+  const info = item('div','','pack-info');
+  info.append(item('p',pack.maker,'pack-creator'),item('h1',pack.name,'pack-title'),favoriteButton('pack',pack));
+  if (pack.genre) info.append(item('span',pack.genre,'sample-detail'));
+  const description = item('p','','pack-description');
+  description.hidden = true;
+  info.append(description);
+  head.append(cover(pack,'pack-cover'),info);
+  const heading = item('header','','samples-head');
+  heading.append(item('h2','Samples do pack'));
+  const toolbar = item('div','','sample-toolbar');
+  const field = item('label','','sample-search');
+  field.append(item('span','⌕'));
+  const filter = item('input');
+  filter.type = 'search';
+  filter.placeholder = 'Buscar por nome…';
+  filter.setAttribute('aria-label','Buscar samples nesta página');
+  field.append(filter);
+  const status = item('span','','sample-filter-status');
+  const bar = item('div','','pack-loading-line sweep-line');
+  bar.setAttribute('aria-label','Carregando arquivos');
+  bar.setAttribute('role','status');
+  info.append(bar);
+  toolbar.append(field,status);
+  const list = item('div','','sample-list');
+  details.replaceChildren(navigation,head);
+  try {
+    const data = await api('files?' + new URLSearchParams({id:pack.id,page}));
+    if (id !== request) return;
+    bar.remove();
+    head.classList.remove('is-loading');
+    if (data.description) {
+      description.textContent = data.description;
+      description.hidden = false;
+    }
+    details.append(heading,toolbar,list);
+    const queue = data.files.filter(sample => sample.hasPreview);
+    const rows = data.files.map(sample => ({ sample, row:fileRow(sample,pack,queue) }));
+    list.append(...rows.map(entry => entry.row));
+    function filterRows() {
+      const query = filter.value.trim().toLocaleLowerCase();
+      for (const {sample,row} of rows) row.hidden = !sample.name.toLocaleLowerCase().includes(query);
+      status.textContent = rows.filter(entry => !entry.row.hidden).length + ' nesta página · ' + number.format(data.total) + ' samples';
+    }
+    filter.oninput = filterRows;
+    filterRows();
+    const pagination = item('nav','','pagination');
+    pagination.setAttribute('aria-label','Paginação dos samples do pack');
+    details.append(renderPagination(pagination,page,data.pages,next => openPack(pack,next)));
+  } catch (error) {
+    if (id === request) {
+      bar.remove();
+      head.classList.remove('is-loading');
+      status.textContent = error.message;
+      details.append(toolbar);
+    }
+  } finally {
+    if (id === request) status.setAttribute('aria-busy','false');
+  }
+}
+function updateFolder(path) {
+  $('#folder').value = path;
+  $('#sample-folder').textContent = path;
+  $('#sample-folder').title = path;
+}
+async function settings() {
+  show('preferences','settings');
+  renderHistory();
+  try { updateFolder((await api('settings')).folder); }
+  catch (error) { notice(error.message); }
+}
+$('#choose-folder').onclick = async () => {
+  try {
+    const path = await window.betterSplice.chooseDownloadFolder();
+    if (path) $('#folder').value = path;
+  } catch (error) { notice(error.message); }
+};
+$('#folder-form').onsubmit = async event => {
+  event.preventDefault();
+  try {
+    const result = await api('settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({folder:$('#folder').value.trim()})});
+    updateFolder(result.folder);
+    notice('Pasta de downloads salva.');
+  } catch (error) { notice(error.message); }
+};
+function setTheme(theme) {
+  document.body.dataset.theme = theme;
+  $('#theme-label').textContent = theme === 'light' ? 'Tema escuro' : 'Tema claro';
+}
+setTheme('dark');
+$('#theme').onclick = () => setTheme(document.body.dataset.theme === 'light' ? 'dark' : 'light');
+$('#home').onclick = () => {
+  show('library','home');
+  $('#filter').value = searchTerm = '';
+  $('#sort').value = $('#genre').value = '';
+  searchMode = 'samples';
+  $('#search-samples').setAttribute('aria-pressed','true');
+  $('#search-packs').setAttribute('aria-pressed','false');
+  $('#search-modes').hidden = true;
+  $('#search-results').hidden = true;
+  runSearch();
+};
+$('#browse').onclick = () => { show('library','browse'); $('.catalog-heading').scrollIntoView(); };
+$('#new-releases').onclick = () => {
+  show('library','new-releases');
+  $('#filter').value = searchTerm = '';
+  $('#genre').value = '';
+  $('#sort').value = 'recency';
+  runSearch();
+};
+$('#settings').onclick = $('#top-settings').onclick = settings;
+$('#favorites').onclick = () => {
+  show('favorites-view','favorites');
+  renderFavorites();
+};
+const accountButton = $('#splice-account');
+const welcome = $('#welcome');
+async function finishWelcome() {
+  if (welcome.open) welcome.close();
+  await window.betterSplice?.dismissWelcome();
+}
+async function applySpliceAccess(access, announce) {
+  if (!access) return;
+  const expanded = [];
+  if (access.packs) expanded.push('packs');
+  if (access.samples) expanded.push('samples');
+  const avatar = $('#splice-avatar');
+  const connected = expanded.length || Boolean(access.avatar);
+  $('#splice-account-label').textContent = connected ? 'Minha conta' : 'Entrar no Splice';
+  avatar.hidden = !access.avatar;
+  $('#splice-account-icon').hidden = Boolean(access.avatar);
+  if (access.avatar) avatar.src = access.avatar;
+  else avatar.removeAttribute('src');
+  if (connected) await finishWelcome();
+  if ((connected || announce) && activeView === 'library') await runSearch();
+  if (announce) notice(expanded.length
+    ? 'Paginação ampliada para ' + expanded.join(' e ') + '.'
+    : 'Catálogo atualizado. Use Próxima se o Splice liberar mais páginas para a busca atual.');
+}
+accountButton.onclick = async () => {
+  accountButton.disabled = true;
+  notice('Entre na página oficial do Splice e feche a janela de login para atualizar o catálogo.');
+  try { await applySpliceAccess(await window.betterSplice.openSpliceSignIn(),true); }
+  catch (error) { notice(error.message); }
+  finally { accountButton.disabled = false; }
+};
+$('#welcome-skip').onclick = () => finishWelcome().catch(error => notice(error.message));
+$('#welcome-login').onclick = () => {
+  welcome.close();
+  accountButton.click();
+};
+welcome.addEventListener('cancel',event => {
+  event.preventDefault();
+  finishWelcome().catch(error => notice(error.message));
+});
+$('#genre').onchange = () => openPage(1);
+$('#sort').onchange = () => runSearch();
+$('#refresh-library').onclick = () => runSearch(1,true);
+$('#search-form').onsubmit = event => { event.preventDefault(); searchTerm = $('#filter').value.trim(); runSearch(); };
+for (const control of document.querySelectorAll('[data-shelf]')) control.onclick = () => {
+  const shelf = document.getElementById(control.dataset.shelf);
+  shelf.scrollBy({left:Number(control.dataset.step) * shelf.clientWidth * .85,
+    behavior:matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'});
+};
+window.addEventListener('keydown',event => {
+  if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'k') return;
+  event.preventDefault();
+  if (activeView !== 'library') show('library','browse');
+  $('#filter').focus();
+});
+for (const mode of ['samples','packs']) {
+  $('#search-' + mode).onclick = () => {
+    searchMode = mode;
+    for (const entry of ['samples','packs']) $('#search-' + entry).setAttribute('aria-pressed',String(mode === entry));
+    runSearch();
+  };
+}
+api('settings').then(data => updateFolder(data.folder)).catch(error => notice(error.message));
+api('library').then(state => {
+  applyLibrary(state);
+  if (!volumeChanged) {
+    volume.value = String(state.volume);
+    updateVolume();
+  }
+  if (activeView === 'favorites-view') renderFavorites();
+  if (activeView === 'preferences') renderHistory();
+}).catch(error => notice(error.message));
+openPage(1).finally(() => {
+  const loader = $('#startup-loader');
+  loader.classList.add('is-leaving');
+  loader.setAttribute('aria-hidden','true');
+  setTimeout(() => loader.remove(),240);
+});
+if (window.betterSplice) {
+  Promise.all([window.betterSplice.shouldShowWelcome(),window.betterSplice.refreshSpliceAccess()])
+    .then(async ([firstStart,access]) => {
+      await applySpliceAccess(access,false);
+      if (firstStart && !access?.packs && !access?.samples && !access?.avatar) welcome.showModal();
+    }).catch(() => {});
+}

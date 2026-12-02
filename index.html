@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Better Splice</title>
+<link rel="icon" href="/assets/better-splice.png">
+<link rel="stylesheet" href="/wavs-ui.css">
+<link rel="stylesheet" href="/style.css">
+<script src="/notification.js" defer></script>
+<script src="/app.js" defer></script>
+<script src="/update-ui.js" defer></script>
+</head>
+<body data-theme="dark" class="studio">
+<div class="app-layout">
+<aside class="app-sidebar">
+  <div class="sidebar-brand"><img class="app-mark" src="/assets/better-splice.png" alt=""><span>Better<span class="brand-light"> Splice</span></span></div>
+  <nav class="sidebar-navigation" aria-label="Navegação principal">
+    <button class="sidebar-link is-active" id="home"><span aria-hidden="true">⌂</span>Início</button>
+    <button class="sidebar-link" id="browse"><span aria-hidden="true">⌕</span>Explorar packs</button>
+    <button class="sidebar-link" id="new-releases"><span aria-hidden="true">◷</span>Lançamentos</button>
+    <button class="sidebar-link" id="favorites"><span aria-hidden="true">♡</span>Favoritos</button>
+    <button class="sidebar-link" id="settings"><span aria-hidden="true">↓</span>Downloads</button>
+    <button class="sidebar-link" id="splice-account"><span id="splice-account-icon" aria-hidden="true">↗</span><img id="splice-avatar" alt="" hidden><span id="splice-account-label">Entrar no Splice</span></button>
+    <button class="sidebar-link theme-toggle" id="theme"><span aria-hidden="true">☼</span><span id="theme-label">Tema claro</span></button>
+  </nav>
+  <div class="sidebar-note"><span class="sidebar-note-dot"></span>Catálogo público Splice</div>
+  <div class="sidebar-version" id="installed-version"></div>
+</aside>
+<main class="shell">
+  <header class="topbar"><div class="topbar-destination"><div><span class="destination-label">PASTA DAS SAMPLES</span><span class="destination-path" id="sample-folder"></span></div><button id="top-settings" class="destination-button">Alterar pasta</button></div></header>
+  <div id="notice" role="status"></div>
+  <section id="library" class="catalog-section">
+    <header class="catalog-heading studio-heading"><div><h1>Explorar</h1><p>Encontre samples e packs do Splice.</p></div><button id="refresh-library" class="destination-button" type="button">↻ Atualizar</button></header>
+    <form id="search-form"><label class="catalog-search"><span aria-hidden="true">⌕</span><input id="filter" type="search" aria-label="Pesquisar no Splice" placeholder="Buscar vocal, 808, Oliver…" maxlength="120"></label><button class="destination-button">Buscar</button></form>
+    <section id="featured" class="recent-shelf studio-shelf" hidden><div class="shelf-heading"><div><h2>Em destaque</h2><p>Packs populares no catálogo.</p></div><div class="studio-shelf-controls"><button data-shelf="shelf" data-step="-1" type="button" aria-label="Destaques anteriores">‹</button><button data-shelf="shelf" data-step="1" type="button" aria-label="Próximos destaques">›</button></div></div><div id="shelf" class="recent-list"></div></section>
+    <section id="new-shelf" class="recent-shelf studio-shelf" hidden><div class="shelf-heading"><div><h2>Últimos lançamentos</h2><p>Packs ordenados por lançamento no Splice.</p></div><div class="studio-shelf-controls"><button data-shelf="new-list" data-step="-1" type="button" aria-label="Lançamentos anteriores">‹</button><button data-shelf="new-list" data-step="1" type="button" aria-label="Próximos lançamentos">›</button></div></div><div id="new-list" class="recent-list"></div></section>
+    <div class="results-heading"><h2 id="results-title">Catálogo de packs</h2><label>Ordenar <select id="sort"><option value="">Padrão do Splice</option><option value="recency">Mais recentes</option></select></label></div>
+    <div id="search-modes" class="search-modes" hidden><button id="search-samples" class="destination-button" type="button" aria-pressed="true">Samples</button><button id="search-packs" class="destination-button" type="button" aria-pressed="false">Packs</button></div>
+    <div id="controls">
+      <select id="genre" aria-label="Gênero"><option value="">Todos os gêneros</option><option value="hip-hop">Hip-hop</option><option value="house">House</option><option value="pop">Pop</option><option value="trap">Trap</option><option value="rnb">R&amp;B</option><option value="techno">Techno</option><option value="cinematic">Cinemático</option><option value="ambient">Ambient</option><option value="synthwave">Synthwave</option></select>
+    </div>
+    <p id="status" class="muted" role="status"></p>
+    <div id="grid" class="catalog-list" aria-label="Packs"></div>
+    <section id="search-results" hidden></section>
+    <nav id="catalog-pagination" class="pagination" aria-label="Paginação do catálogo"></nav>
+  </section>
+  <section id="details" class="pack-panel" hidden></section>
+  <section id="preferences" class="pack-panel" hidden>
+    <h1>Downloads</h1>
+    <p class="muted">Os MP3 são salvos em subpastas por categoria, como <strong>vocal</strong>, <strong>kick</strong> e <strong>snare</strong>.</p>
+    <form id="folder-form"><label for="folder">Pasta no Windows</label><input id="folder" required placeholder="C:\Users\seu-nome\Downloads\Better Splice"><button type="button" id="choose-folder">Escolher pasta…</button><button class="accent">Salvar pasta</button></form>
+    <div id="last-save" hidden><h2>Último arquivo salvo</h2><p id="last-save-path"></p></div>
+    <section id="download-history"><h2>Histórico de downloads</h2><div id="history-list"></div></section>
+  </section>
+  <section id="favorites-view" class="catalog-section" hidden><h1>Favoritos</h1><div id="favorite-content"></div></section>
+</main>
+</div>
+<aside id="bottom-player" class="bottom-player hidden" aria-label="Player de prévia">
+    <div class="bottom-player-track">
+      <img id="bottom-player-cover" class="bottom-player-cover hidden" alt="">
+      <img id="bottom-player-cover-fallback" class="bottom-player-cover bottom-player-cover-fallback" src="/assets/better-splice.png" alt="">
+      <div class="bottom-player-track-info"><strong id="bottom-player-title">Nenhuma prévia selecionada</strong><span id="bottom-player-subtitle">Escolha uma sample para ouvir</span></div>
+    </div>
+    <div class="bottom-player-controls">
+      <button id="bottom-player-previous" class="bottom-player-skip" type="button" aria-label="Sample anterior"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="skip-bar" d="M5 5v14"></path><path d="M19 6l-9 6 9 6z"></path></svg></button>
+      <button id="bottom-player-toggle" class="bottom-player-toggle" type="button" aria-label="Reproduzir prévia"><svg class="icon-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"></path></svg><svg class="icon-pause" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5h4v14H7zM15 5h4v14h-4z"></path></svg></button>
+      <button id="bottom-player-next" class="bottom-player-skip" type="button" aria-label="Próxima sample"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="skip-bar" d="M19 5v14"></path><path d="M5 6l9 6-9 6z"></path></svg></button>
+      <button id="bottom-player-repeat" class="bottom-player-repeat" type="button" aria-label="Repetir sample" aria-pressed="false" title="Repetir sample (R)">↻</button>
+    </div>
+    <canvas id="bottom-player-waveform" class="bottom-player-waveform" role="slider" aria-label="Posição da prévia" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" tabindex="0"></canvas>
+    <span id="bottom-player-time" class="bottom-player-time">0:00 / 0:00</span>
+    <label class="bottom-player-volume" title="Volume da prévia">VOL<input id="bottom-player-volume" type="range" min="0" max="1" step="0.01" value="0.35" aria-label="Volume da prévia"></label>
+    <audio id="bottom-player-audio" preload="none"></audio>
+  </aside>
+    <div id="download-status" class="download-status hidden" role="status" aria-live="polite" aria-atomic="true"><span class="download-status-icon" aria-hidden="true"><img id="download-artwork" class="hidden" alt=""></span><span id="download-message"></span><div id="download-progress-bar" class="download-progress-bar sweep-line hidden" aria-label="Download em andamento"></div><button id="cancel-preview" class="cancel-download hidden" type="button">Cancelar</button><button id="dismiss-download-status" class="dismiss-download-status" type="button" aria-label="Fechar aviso">×</button></div>
+<div id="startup-loader" role="status" aria-label="Carregando o Better Splice">
+  <img class="app-mark" src="/assets/better-splice.png" alt="">
+  <strong>Better Splice</strong>
+  <span class="sweep-line" aria-hidden="true"></span>
+</div>
+<dialog id="welcome" aria-labelledby="welcome-title">
+  <img class="app-mark" src="/assets/better-splice.png" alt="">
+  <h1 id="welcome-title">Bem-vindo ao Better Splice</h1>
+  <p>Entre na sua conta do Splice para carregar as páginas de packs e samples disponíveis na sua sessão.</p>
+  <div class="welcome-actions"><button id="welcome-login" class="destination-button">Entrar no Splice</button><button id="welcome-skip" class="destination-button">Continuar sem login</button></div>
+</dialog>
+<section id="update-card" aria-labelledby="update-title" hidden>
+  <div class="update-heading"><img class="app-mark" src="/assets/better-splice.png" alt=""><div><h2 id="update-title">Atualização disponível</h2><p id="update-version"></p></div><button id="update-dismiss" type="button" aria-label="Fechar atualização">×</button></div>
+  <div id="update-notes"></div>
+  <div id="update-progress" hidden><div><span id="update-phase" role="status"></span><strong id="update-percent"></strong></div><progress id="update-meter" max="100" value="0" aria-label="Progresso da atualização"></progress></div>
+  <button id="update-start" class="destination-button" type="button">Atualizar agora</button>
+</section>
+</body>
+</html>

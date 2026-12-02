@@ -1,0 +1,18 @@
+const { contextBridge, ipcRenderer } = require('electron');
+
+contextBridge.exposeInMainWorld('betterSplice', {
+  chooseDownloadFolder: () => ipcRenderer.invoke('choose-download-folder'),
+  openSpliceSignIn: () => ipcRenderer.invoke('open-splice-sign-in'),
+  refreshSpliceAccess: () => ipcRenderer.invoke('refresh-splice-access'),
+  shouldShowWelcome: () => ipcRenderer.invoke('should-show-welcome'),
+  dismissWelcome: () => ipcRenderer.invoke('dismiss-welcome'),
+  revealDownload: id => ipcRenderer.invoke('reveal-download',id),
+  updateState: () => ipcRenderer.invoke('update-state'),
+  startUpdate: () => ipcRenderer.invoke('start-update'),
+  onUpdateStatus: callback => {
+    if (typeof callback !== 'function') return;
+    const listener = (_,state) => callback(state);
+    ipcRenderer.on('update-status',listener);
+    return () => ipcRenderer.removeListener('update-status',listener);
+  }
+});

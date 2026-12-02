@@ -1,0 +1,451 @@
+const http = require('node:http');
+const fs = require('node:fs/promises');
+const path = require('node:path');
+const { homedir } = require('node:os');
+const { execFile } = require('node:child_process');
+const { promisify } = require('node:util');
+const { randomUUID } = require('node:crypto');
+
+const origin = 'https://splice.com';
+let local;
+let signedInFetch;
+let access = { packs:false, samples:false };
+const exec = promisify(execFile);
+let preferences = process.env.BETTER_SPLICE_SETTINGS || path.join(__dirname, 'settings.json');
+let collectionFile;
+let libraryWrites = Promise.resolve();
+const defaultFolder = path.join(homedir(), 'Downloads', 'Better Splice');
+const collections = new Set(['hip-hop','house','pop','trap','rnb','techno','cinematic','ambient','synthwave']);
+const catalog = new Map();
+const cache = new Map();
+const samples = new Map();
+const previewCache = new Map();
+const samplePreviewPattern = /^\/audio_samples\/[a-f0-9]{64}(?:-scrambled)?\/[a-f0-9]{64}\.mp3$/i;
+const wavePattern = /^https:\/\/(?:spliceblob\.splice\.com\/|s3-us-west-1\.amazonaws\.com\/spliceblob\.splice\.com\/)audio_samples\/[a-f0-9]{64}\.wv\.json$/i;
+const types = { '/': ['index.html','text/html'], '/app.js': ['app.js','text/javascript'], '/notification.js': ['notification.js','text/javascript'], '/style.css': ['style.css','text/css'], '/wavs-ui.css': ['wavs-ui.css','text/css'], '/assets/better-splice.png': ['assets/better-splice.png','image/png'] };
+types['/update-ui.js'] = ['update-ui.js','text/javascript'];
+types['/assets/inter.woff2'] = ['assets/inter.woff2','font/woff2'];
+types['/assets/inter-tight.woff2'] = ['assets/inter-tight.woff2','font/woff2'];
+
+function searchResult(html, page, accepts) {
+  let best;
+  for (const match of html.matchAll(/<script\b[^>]*data-sveltekit-fetched[^>]*>([\s\S]*?)<\/script>/g)) {
+    let result;
+    try { result = JSON.parse(JSON.parse(match[1]).body).data?.assetsSearch; } catch { continue; }
+    if (!Array.isArray(result?.items) || result.pagination_metadata?.currentPage !== page || !accepts(result.items)) continue;
+    if (!best || result.items.length > best.items.length) best = result;
+  }
+  if (!best) throw new Error('Não foi possível ler esta página do catálogo.');
+  return best;
+}
+
+function parsePage(html, page, pageLimit) {
+    const result = searchResult(html, page, items => !items.length || items[0].asset_type_slug === 'pack');
+    const packs = result.items.filter(item => item.asset_type_slug === 'pack').map(item => {
+      const files = item.files || [];
+      const cover = files.find(file => file.asset_file_type_slug === 'cover_image' && file.url?.startsWith('https://splice-res.cloudinary.com/'));
+      const slugs = [item.provider?.permalink_slug, item.permalink_slug];
+      return {
+        id: item.uuid, name: item.name, maker: item.provider?.name || '', genre: item.main_genre || '',
+        image: cover?.url || '',
+        official: slugs.every(slug => typeof slug === 'string' && /^[\w-]+$/.test(slug)) ? origin + '/sounds/packs/' + slugs.join('/') : origin + '/sounds/search/packs'
+      };
+    });
+    return { page, total: result.response_metadata.records, pages: Math.min(pageLimit, result.pagination_metadata.totalPages), packs };
+}
+
+function spliceFetch(url, authenticated = false, timeout = 18000) {
+  const options = { redirect:'error', signal:AbortSignal.timeout(timeout) };
+  return authenticated && signedInFetch ? signedInFetch(url,{...options,credentials:'include'}) : fetch(url,options);
+}
+
+async function refreshSpliceAccess() {
+  if (!signedInFetch) return access;
+  const candidates = [
+    ['packs','/sounds/search/packs?page=101',101,'pack'],
+    ['samples','/sounds/genres/hip-hop/samples?page=2',2,'sample']
+  ];
+  const results = await Promise.all(candidates.map(async ([key,route,page,type]) => {
+    try {
+      const response = await spliceFetch(origin + route,true);
+      if (!response.ok) return [key,false];
+      const result = searchResult(await response.text(),page,items => items[0]?.asset_type_slug === type);
+      return [key,Boolean(result.items.length)];
+    } catch { return [key,false]; }
+  }));
+  access = Object.fromEntries(results);
+  cache.clear();
+  return access;
+}
+
+function load(page, genre, term, sort, refresh) {
+  const extended = access.packs;
+  const key = JSON.stringify([genre,page,term,sort,extended]);
+  const cached = cache.get(key);
+  if (!refresh && cached && Date.now() - cached.created < 120000) return cached.task;
+  const task = (async () => {
+    const route = genre ? '/sounds/genres/' + genre + '/packs' : '/sounds/search/packs';
+    const query = new URLSearchParams({page});
+    if (term) query.set('filepath',term);
+    if (sort) query.set('sort',sort);
+    const url = origin + route + '?' + query;
+    async function read(authenticated) {
+      const response = await spliceFetch(url,authenticated,authenticated && page <= 100 ? 5500 : 18000);
+      if (!response.ok) throw new Error('O Splice respondeu com HTTP ' + response.status + '.');
+      return parsePage(await response.text(),page,authenticated ? 1000 : 100);
+    }
+    let result;
+    try { result = await read(extended); }
+    catch (error) {
+      if (!extended || page > 100) throw error;
+      result = await read(false);
+    }
+    for (const pack of result.packs) catalog.set(pack.id, pack);
+    return result;
+  })();
+  if (cache.size >= 100) cache.delete(cache.keys().next().value);
+  cache.set(key, { task, created:Date.now() });
+  task.catch(() => { if (cache.get(key)?.task === task) cache.delete(key); });
+  return task;
+}
+
+function classify(tags) {
+  const aliases = { vocals:'vocal', drums:'drums', percussion:'percussao', hats:'hi-hat', kicks:'kick', snares:'snare', claps:'clap', keys:'teclas', synth:'synth', fx:'efeitos', guitar:'guitarra', bass:'baixo', cymbals:'pratos', rides:'ride', shakers:'shaker', rims:'rim', '808':'808', loops:'loops' };
+  const priorities = ['vocals','kicks','snares','hats','claps','808','rides','cymbals','shakers','rims','percussion','drums','guitar','keys','synth','bass','fx'];
+  const selected = priorities.find(tag => tags.includes(tag));
+  return aliases[selected || tags[0]] || tags[0] || 'outros';
+}
+
+async function loadFiles(pack, page) {
+  if (!pack.official.startsWith(origin + '/sounds/packs/')) throw new Error('Pack sem página de arquivos.');
+  const url = pack.official + '/samples?page=' + page;
+  const options = { timeout: 19000, windowsHide: true, maxBuffer: 8 * 1024 * 1024 };
+  const { stdout } = await exec('curl.exe', ['--fail','--silent','--show-error','--location','--proto','=https','--max-time','17',url], options);
+  const source = searchResult(stdout, page, items => !items.length || items[0].asset_type_slug === 'sample');
+  let description = '';
+  for (const match of stdout.matchAll(/<script\b[^>]*data-sveltekit-fetched[^>]*>([\s\S]*?)<\/script>/g)) {
+    try {
+      const detail = JSON.parse(JSON.parse(match[1]).body).data?.pack;
+      if (detail?.uuid === pack.id && typeof detail.description === 'string') {
+        description = detail.description.trim();
+        break;
+      }
+    } catch { /* Skip unrelated page data. */ }
+  }
+  return { ...formatSamples(source,page, {pack,page}), description };
+}
+
+function formatSamples(source,page,locator) {
+  const files = source.items.filter(item => typeof item.name === 'string').map(item => {
+    const tags = (item.tags || []).map(tag => tag.label).filter(Boolean);
+    const waveform = item.files?.find(file => file.asset_file_type_slug === 'waveform' && wavePattern.test(file.url))?.url;
+    const candidate = item.files?.find(file => file.asset_file_type_slug === 'preview_mp3')?.url;
+    const preview = URL.parse(candidate || '');
+    const publicPreview = preview?.origin === 'https://spliceproduction.s3.us-west-1.amazonaws.com' &&
+      !preview.username && !preview.password && samplePreviewPattern.test(preview.pathname) ? preview.href : null;
+    const relative = item.name.split('/');
+    const parent = item.parents?.items?.[0];
+    const image = parent?.files?.find(file => file.asset_file_type_slug === 'cover_image' && file.url?.startsWith('https://splice-res.cloudinary.com/'))?.url;
+    const record = { id: item.uuid, name: relative.at(-1), tags, category: classify(tags),
+      duration: item.duration, bpm: item.bpm, key: item.key, waveform, packName: parent?.name, image };
+    samples.set(record.id, { ...record, preview: publicPreview, locator });
+    return { ...record, hasPreview: Boolean(publicPreview) };
+  });
+  return { files, page, total: source.response_metadata.records, pages: source.pagination_metadata.totalPages };
+}
+
+async function searchSamples(term,page,sort,probe) {
+  const query = new URLSearchParams({filepath:term});
+  if (sort) query.set('sort',sort);
+  const url = origin + '/sounds/search/samples?' + query;
+  async function read(targetPage, authenticated) {
+    const response = await spliceFetch(url + (targetPage > 1 ? '&page=' + targetPage : ''),authenticated,authenticated && targetPage === 1 ? 5500 : 18000);
+    if (!response.ok) throw new Error('O Splice respondeu com HTTP ' + response.status + '.');
+    return searchResult(await response.text(),targetPage,items => !items.length || items[0].asset_type_slug === 'sample');
+  }
+  let source;
+  let expanded = page > 1;
+  if (page > 1) {
+    if (!signedInFetch) throw new Error('Esta busca só está disponível pela página pública.');
+    source = await read(page,true);
+  } else if (signedInFetch) {
+    const [first,second] = await Promise.allSettled([read(1,true),probe && read(2,true)]);
+    if (first.status === 'fulfilled') {
+      source = first.value;
+      if (second.status === 'fulfilled' && second.value) {
+        const firstIds = new Set(source.items.map(item => item.uuid));
+        expanded = second.value.items.some(item => !firstIds.has(item.uuid));
+      }
+    }
+  }
+  source ??= await read(1,false);
+  const data = formatSamples(source,page,{term,page,sort});
+  return { ...data, pages: expanded ? data.pages : 1, expanded, official:url };
+}
+
+function refreshSample({locator}) {
+  if (locator.pack) return loadFiles(locator.pack,locator.page);
+  return searchSamples(locator.term,locator.page,locator.sort,false);
+}
+
+function getSamplePreview(sample, retry = true) {
+  if (!sample?.preview) throw new Error('Prévia indisponível para este sample.');
+  const key = sample.preview;
+  if (previewCache.has(key)) return previewCache.get(key);
+  if (previewCache.size >= 12) previewCache.delete(previewCache.keys().next().value);
+  const download = (async () => {
+    const response = await fetch(key, { redirect:'error', signal:AbortSignal.timeout(20000) });
+    if (response.status === 403) {
+      await response.body?.cancel();
+      if (retry && sample.locator) {
+        await refreshSample(sample);
+        const updated = samples.get(sample.id);
+        if (updated?.preview && updated.preview !== key) return getSamplePreview(updated,false);
+      }
+      throw new Error('O link da prévia expirou. Atualize o pack ou a pesquisa.');
+    }
+    if (!response.ok || !response.body) throw new Error('A prévia está indisponível no Splice.');
+    const bytes = await body(response.body, 12 * 1024 * 1024);
+    if (!bytes.length) throw new Error('O Splice retornou uma prévia vazia.');
+    return bytes;
+  })();
+  previewCache.set(key, download);
+  download.catch(() => {
+    if (previewCache.get(key) === download) previewCache.delete(key);
+  });
+  return download;
+}
+
+async function folder() {
+  try { return JSON.parse(await fs.readFile(preferences,'utf8')).folder || defaultFolder; }
+  catch (error) { if (error.code === 'ENOENT') return defaultFolder; throw error; }
+}
+
+async function readLibrary() {
+  try {
+    const state = JSON.parse(await fs.readFile(collectionFile,'utf8'));
+    return { volume:state.volume ?? .35, favorites:state.favorites || [], history:state.history || [] };
+  } catch (error) {
+    if (error.code === 'ENOENT') return {volume:.35,favorites:[],history:[]};
+    throw error;
+  }
+}
+
+function updateLibrary(edit) {
+  const task = libraryWrites.then(async () => {
+    const state = await readLibrary();
+    edit(state);
+    const temporary = collectionFile + '.' + randomUUID() + '.tmp';
+    try {
+      await fs.writeFile(temporary,JSON.stringify(state));
+      await fs.rename(temporary,collectionFile);
+    } finally {
+      await fs.rm(temporary,{force:true}).catch(() => {});
+    }
+    return state;
+  });
+  libraryWrites = task.catch(() => {});
+  return task;
+}
+
+async function historyFile(id) {
+  const entry = (await readLibrary()).history.find(item => item.id === id);
+  if (!entry) throw new Error('Download não encontrado no histórico.');
+  const file = await fs.stat(entry.file).catch(() => null);
+  if (!file?.isFile()) throw new Error('O arquivo foi movido ou removido.');
+  return entry.file;
+}
+
+function safeName(value) {
+  const name = String(value).replace(/[<>:"/\\|?*\x00-\x1f]/g,'_').trim().replace(/^\.+|[. ]+$/g,'').slice(0,100);
+  return !name || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(name) ? '_' + name : name;
+}
+
+async function body(req, limit) {
+  const buffers = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > limit) throw new Error('O arquivo ultrapassa o limite de tamanho.');
+    buffers.push(chunk);
+  }
+  return Buffer.concat(buffers);
+}
+
+async function saveAudio(category, filename, bytes) {
+  const destination = path.join(await folder(), safeName(category));
+  await fs.mkdir(destination,{recursive:true});
+  const ext = path.extname(filename);
+  const name = safeName(path.basename(filename,ext));
+  for (let version = 1; ; version++) {
+    const target = path.join(destination,name + (version > 1 ? ' (' + version + ')' : '') + ext);
+    try { await fs.writeFile(target,bytes,{flag:'wx'}); return target; }
+    catch (error) { if (error.code !== 'EEXIST') throw error; }
+  }
+}
+
+function json(res, data) {
+  res.writeHead(200,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'}).end(JSON.stringify(data));
+}
+
+const server = http.createServer(async (req, res) => {
+  if (req.headers.host !== '127.0.0.1:' + server.address()?.port) { res.writeHead(403).end(); return; }
+  const url = new URL(req.url, local);
+  res.setHeader('X-Content-Type-Options','nosniff');
+  try {
+    if (req.method === 'POST' && req.headers.origin === local) {
+      if (url.pathname === '/api/volume') {
+        const { volume } = JSON.parse(await body(req,512));
+        if (!Number.isFinite(volume) || volume < 0 || volume > 1) throw new Error('Volume inválido.');
+        await updateLibrary(state => { state.volume = volume; });
+        json(res,{ volume });
+        return;
+      }
+      if (url.pathname === '/api/favorite') {
+        const { type,id,selected } = JSON.parse(await body(req,1024));
+        if (!['pack','sample'].includes(type) || typeof id !== 'string' || typeof selected !== 'boolean') throw new Error('Favorito inválido.');
+        const source = (type === 'pack' ? catalog : samples).get(id);
+        if (selected && !source) throw new Error('Item indisponível para salvar.');
+        const state = await updateLibrary(state => {
+          state.favorites = state.favorites.filter(item => item.type !== type || item.id !== id);
+          if (!selected) return;
+          if (type === 'pack') state.favorites.unshift({type,id,pack:source});
+          else {
+            const {preview,locator,...sample} = source;
+            state.favorites.unshift({type,id,sample,locator});
+          }
+        });
+        json(res,state);
+        return;
+      }
+      if (url.pathname === '/api/settings') {
+        const { folder: selected } = JSON.parse(await body(req,16384));
+        if (typeof selected !== 'string' || !/^[A-Za-z]:[\\/]/.test(selected)) throw Error('Informe um caminho completo do Windows.');
+        const directory = path.resolve(selected);
+        await fs.mkdir(directory,{recursive:true});
+        await fs.writeFile(preferences,JSON.stringify({folder:directory}));
+        json(res,{ folder:directory });
+        return;
+      }
+      if (url.pathname === '/api/save-preview') {
+        const sample = samples.get(url.searchParams.get('id'));
+        const bytes = await getSamplePreview(sample);
+        if (res.destroyed) return;
+        const name = path.parse(sample.name).name + ' - preview.mp3';
+        const file = await saveAudio(sample.category,name,bytes);
+        const entry = {id:randomUUID(),sampleId:sample.id,name:sample.name,category:sample.category,
+          pack:sample.packName || sample.locator?.pack?.name, file, savedAt:new Date().toISOString()};
+        await updateLibrary(state => { state.history.unshift(entry); });
+        json(res,{file,entry});
+        return;
+      }
+    }
+    if (req.method !== 'GET') { res.writeHead(405).end(); return; }
+    if (url.pathname === '/api/settings') { json(res,{ folder:await folder() }); return; }
+    if (url.pathname === '/api/library') { json(res,await readLibrary()); return; }
+    if (url.pathname === '/api/favorite-sample') {
+      const id = url.searchParams.get('id');
+      const favorite = (await readLibrary()).favorites.find(item => item.type === 'sample' && item.id === id);
+      if (!favorite) { res.writeHead(404).end(); return; }
+      let sample = samples.get(id);
+      if (!sample) {
+        await refreshSample(favorite);
+        sample = samples.get(id);
+      }
+      if (!sample) throw new Error('O sample mudou de página no Splice. Procure pelo nome para encontrá-lo novamente.');
+      const {preview,locator,...metadata} = sample;
+      json(res,{...metadata,hasPreview:Boolean(preview)});
+      return;
+    }
+    if (url.pathname === '/api/packs') {
+      const page = Number(url.searchParams.get('page') || 1);
+      if (!Number.isInteger(page) || page < 1 || page > (access.packs ? 1000 : 100)) { res.writeHead(400).end(); return; }
+      const genre = url.searchParams.get('genre') || '';
+      if (genre && !collections.has(genre)) { res.writeHead(400).end(); return; }
+      const term = (url.searchParams.get('q') || '').trim().slice(0,120);
+      const sort = url.searchParams.get('sort') === 'recency' ? 'recency' : '';
+      const result = await load(page,genre,term,sort,url.searchParams.get('refresh') === '1');
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' }).end(JSON.stringify(result));
+      return;
+    }
+    if (url.pathname === '/api/search-samples') {
+      const term = (url.searchParams.get('q') || '').trim().slice(0,120);
+      const page = Number(url.searchParams.get('page') || 1);
+      if (!term || !Number.isSafeInteger(page) || page < 1 || page > 500000) { res.writeHead(400).end(); return; }
+      const sort = url.searchParams.get('sort') === 'recency' ? 'recency' : '';
+      json(res, await searchSamples(term,page,sort,url.searchParams.get('probe') !== '0'));
+      return;
+    }
+    if (url.pathname === '/api/files') {
+      const id = url.searchParams.get('id');
+      const pack = catalog.get(id) || (await readLibrary()).favorites.find(item => item.type === 'pack' && item.id === id)?.pack;
+      const page = Number(url.searchParams.get('page') || 1);
+      if (!pack || !Number.isSafeInteger(page) || page < 1 || page > 1000) { res.writeHead(404).end(); return; }
+      catalog.set(id,pack);
+      json(res,await loadFiles(pack,page));
+      return;
+    }
+    if (url.pathname === '/api/wave') {
+      const sample = samples.get(url.searchParams.get('id'));
+      if (!sample?.waveform) { res.writeHead(404).end(); return; }
+      const waveform = await fetch(sample.waveform,{redirect:'error',signal:AbortSignal.timeout(8000)});
+      if (!waveform.ok) { res.writeHead(404).end(); return; }
+      const values = await waveform.json();
+      if (!Array.isArray(values)) { res.writeHead(404).end(); return; }
+      const bins = Math.min(384, values.length);
+      json(res,Array.from({length:bins},(_, index) => {
+        const start = Math.floor(index * values.length / bins);
+        const end = Math.floor((index + 1) * values.length / bins);
+        const segment = values.slice(start,end).map(value => Math.min(1,Math.abs(Number(value)) || 0));
+        const peak = Math.max(...segment);
+        const rms = Math.sqrt(segment.reduce((sum,value) => sum + value * value,0) / segment.length);
+        return .72 * peak + .28 * rms;
+      }));
+      return;
+    }
+    if (url.pathname === '/api/preview') {
+      const sample = samples.get(url.searchParams.get('id'));
+      const bytes = await getSamplePreview(sample);
+      const headers = {'Content-Type':'audio/mpeg','Cache-Control':'no-store','Accept-Ranges':'bytes'};
+      const range = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range || '');
+      if (range) {
+        const start = Number(range[1]);
+        const end = Math.min(range[2] ? Number(range[2]) : bytes.length - 1, bytes.length - 1);
+        if (start > end) {
+          res.writeHead(416, {'Content-Range':'bytes */' + bytes.length}).end();
+          return;
+        }
+        headers['Content-Range'] = 'bytes ' + start + '-' + end + '/' + bytes.length;
+        headers['Content-Length'] = end - start + 1;
+        res.writeHead(206, headers).end(bytes.subarray(start, end + 1));
+        return;
+      }
+      res.writeHead(200, {...headers,'Content-Length':bytes.length}).end(bytes);
+      return;
+    }
+    if (!Object.hasOwn(types,url.pathname)) { res.writeHead(404).end(); return; }
+    const [file, mime] = types[url.pathname];
+    res.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' data: https://splice-res.cloudinary.com; media-src 'self' https://s3-us-west-1.amazonaws.com; object-src 'none'; frame-ancestors 'none'; base-uri 'none'");
+    res.writeHead(200,{ 'Content-Type':mime.startsWith('text/') ? mime + '; charset=utf-8' : mime }).end(await fs.readFile(path.join(__dirname,file)));
+  } catch (error) {
+    if (res.destroyed) return;
+    if (res.headersSent) { res.destroy(); return; }
+    res.writeHead(502,{ 'Content-Type':'application/json; charset=utf-8' }).end(JSON.stringify({error:error.message}));
+  }
+});
+
+function startServer({catalogFetch,settingsPath} = {}) {
+  signedInFetch = catalogFetch;
+  preferences = settingsPath || preferences;
+  collectionFile = path.join(path.dirname(preferences),path.basename(preferences,'.json') + '-library.json');
+  return new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      server.removeListener('error', reject);
+      local = 'http://127.0.0.1:' + server.address().port;
+      resolve({ url: local, refreshSpliceAccess, historyFile, close: () => server.close() });
+    });
+  });
+}
+
+module.exports = { startServer };
