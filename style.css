@@ -305,6 +305,15 @@ body.studio .pack-description { display:-webkit-box; -webkit-box-orient:vertical
 }
 #bottom-player.is-buffering .bottom-player-waveform { opacity:.45; animation:better-buffer .9s ease-in-out infinite alternate; }
 @keyframes better-buffer { to { opacity:.82; } }
+.studio :is(.sample-waveform,#bottom-player-waveform).is-wave-loading {
+  background: linear-gradient(90deg, transparent, var(--studio-focus), transparent) 0 50% / 36% 35% no-repeat,
+    repeating-linear-gradient(90deg, var(--studio-border) 0 2px, transparent 2px 5px) center / 100% 35% no-repeat;
+  animation: wave-loading 1.3s ease-in-out infinite alternate;
+}
+@keyframes wave-loading { to { background-position: 100% 50%, center; } }
+@media (prefers-reduced-motion: reduce) {
+  .studio :is(.sample-waveform,#bottom-player-waveform).is-wave-loading { animation: none; }
+}
 @media (min-width:801px) {
   #bottom-player { grid-template-columns:minmax(150px,320px) 168px minmax(0,1fr) 75px 118px; }
   #bottom-player .bottom-player-waveform { grid-column:3; }

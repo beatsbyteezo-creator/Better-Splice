@@ -10,6 +10,8 @@ let playerSamples = [];
 let playerPack;
 let playingSample;
 let peaks = [];
+let catalogPeaks;
+let waveLoading = false;
 let waveDuration = 0;
 let downloadTimer;
 let activeDownload;
@@ -703,15 +705,21 @@ function paintPlayerWave() {
   const duration = playerDuration();
   const elapsed = duration ? (audio.ended ? duration : Math.min(audio.currentTime,duration)) : audio.currentTime;
   const progress = duration ? elapsed / duration : 0;
-  drawWave(playerWave,peaks,progress);
   const scope = activeView === 'details' ? $('#details') : $('#search-results');
   const row = playingSample && scope.querySelector('canvas[data-id="' + CSS.escape(playingSample.id) + '"]');
+  const visiblePeaks = peaks.length ? peaks : catalogPeaks || row?.waveValues || peaks;
+  const waveProgress = !peaks.length && visiblePeaks.length ? 0 : progress;
+  const placeholder = waveLoading && !visiblePeaks.length;
+  playerWave.classList.toggle('is-wave-loading',placeholder);
+  drawWave(playerWave,visiblePeaks,waveProgress);
   if (paintedRow?.isConnected && paintedRow !== row) {
+    paintedRow.classList.remove('is-wave-loading');
     drawWave(paintedRow,paintedRow.previewWaveValues || paintedRow.waveValues || [],0);
   }
   if (row) {
     if (peaks.length) row.previewWaveValues = peaks;
-    drawWave(row,peaks,progress);
+    row.classList.toggle('is-wave-loading',placeholder);
+    drawWave(row,visiblePeaks,waveProgress);
   }
   paintedRow = row;
   const time = seconds => Math.floor(seconds / 60) + ':' + String(Math.floor(seconds % 60)).padStart(2,'0') +
@@ -757,20 +765,32 @@ function playSample(sample, pack, queue) {
   document.body.classList.add('player-active');
   if (!samePreview) {
     peaks = [];
+    catalogPeaks = undefined;
     waveDuration = 0;
   }
+  waveLoading = !peaks.length;
   if (!sample.packPreview && audio.src !== url) audio.src = url;
   paintPlayerWave();
   if (sample.packPreview) loadPackAudio(sample);
   else {
     attemptPlay();
+    if (!peaks.length && sample.waveform) loadWave(sample.id).then(values => {
+      if (playingSample === sample && audio.src === url && !peaks.length) {
+        catalogPeaks = values;
+        paintPlayerWave();
+      }
+    }).catch(() => {});
     loadPreviewWave(url).then(wave => {
       if (playingSample === sample && audio.src === url) {
         peaks = wave.values;
         waveDuration = wave.duration;
+      }
+    }).catch(() => {}).finally(() => {
+      if (playingSample === sample && audio.src === url) {
+        waveLoading = false;
         paintPlayerWave();
       }
-    }).catch(() => {});
+    });
   }
 }
 let packRequest;
@@ -785,6 +805,8 @@ async function loadPackAudio(sample) {
   if (packRequest) return;
   const request = new AbortController();
   packRequest = request;
+  waveLoading = true;
+  paintPlayerWave();
   const subtitle = document.getElementById('bottom-player-subtitle');
   subtitle.textContent = 'Carregando prévia do pack…';
   dock.classList.add('is-buffering');
@@ -824,7 +846,11 @@ async function loadPackAudio(sample) {
       subtitle.textContent = 'Prévia indisponível · tente reproduzir novamente';
     }
   } finally {
-    if (packRequest === request) packRequest = null;
+    if (packRequest === request) {
+      packRequest = null;
+      waveLoading = false;
+      paintPlayerWave();
+    }
   }
 }
 function togglePlayer() {
@@ -844,6 +870,8 @@ function playPackPreview(pack) {
 window.betterSplice?.onWindowAudioPause(() => {
   if (packRequest && !packObjectUrl) {
     resetPackAudio();
+    waveLoading = false;
+    paintPlayerWave();
     document.getElementById('bottom-player-subtitle').textContent = 'Prévia do pack · ' + playerPack.maker;
     dock.classList.remove('is-buffering');
   }

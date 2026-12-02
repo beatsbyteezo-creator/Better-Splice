@@ -1,4 +1,8 @@
-# Better Splice 1.2.15
+# Better Splice 1.2.16
+
+- Ao dar play, a forma de onda do catálogo permanece visível enquanto a versão sincronizada é preparada. Se o desenho ainda estiver indisponível, a interface mostra um indicador de carregamento.
+
+## 1.2.15
 
 - O Início e a primeira página de Lançamentos buscam novos packs automaticamente cerca de uma vez por minuto enquanto a tela está visível.
 - O player reaproveita o desenho da forma de onda durante a reprodução e suaviza a chegada do indicador ao fim da prévia.
