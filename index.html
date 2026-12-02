@@ -49,10 +49,11 @@
   <section id="details" class="pack-panel" hidden></section>
   <section id="preferences" class="pack-panel" hidden>
     <h1>Downloads</h1>
-    <p class="muted">Os MP3 são salvos em subpastas por categoria, como <strong>vocal</strong>, <strong>kick</strong> e <strong>snare</strong>.</p>
-    <form id="folder-form"><label for="folder">Pasta no Windows</label><input id="folder" required placeholder="C:\Users\seu-nome\Downloads\Better Splice"><button type="button" id="choose-folder">Escolher pasta…</button><button class="accent">Salvar pasta</button></form>
-    <div id="last-save" hidden><h2>Último arquivo salvo</h2><p id="last-save-path"></p></div>
-    <section id="download-history"><h2>Histórico de downloads</h2><div id="history-list"></div></section>
+    <div class="download-destination">
+      <div><h2>Pasta de destino</h2><p id="folder" class="download-path"></p><p class="muted">As prévias em MP3 são organizadas por categoria.</p></div>
+      <div class="download-actions"><button type="button" class="destination-button" id="open-folder">Abrir pasta</button><button type="button" class="destination-button" id="choose-folder">Alterar pasta…</button></div>
+    </div>
+    <section id="download-history"><div class="download-history-heading"><h2>Histórico de downloads</h2><span id="history-count"></span></div><div id="history-list"></div></section>
   </section>
   <section id="favorites-view" class="catalog-section" hidden><h1>Favoritos</h1><div id="favorite-content"></div></section>
 </main>

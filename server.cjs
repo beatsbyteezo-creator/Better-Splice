@@ -221,6 +221,22 @@ async function folder() {
   catch (error) { if (error.code === 'ENOENT') return defaultFolder; throw error; }
 }
 
+async function setFolder(selected) {
+  if (typeof selected !== 'string' || !path.win32.isAbsolute(selected) || !/^(?:[A-Za-z]:[\\/]|\\\\)/.test(selected)) {
+    throw new Error('Escolha uma pasta absoluta do Windows.');
+  }
+  const directory = path.resolve(selected);
+  await fs.mkdir(directory,{recursive:true});
+  const temporary = preferences + '.' + randomUUID() + '.tmp';
+  try {
+    await fs.writeFile(temporary,JSON.stringify({folder:directory}));
+    await fs.rename(temporary,preferences);
+  } finally {
+    await fs.rm(temporary,{force:true}).catch(() => {});
+  }
+  return directory;
+}
+
 async function readLibrary() {
   try {
     const state = JSON.parse(await fs.readFile(collectionFile,'utf8'));
@@ -320,11 +336,7 @@ const server = http.createServer(async (req, res) => {
       }
       if (url.pathname === '/api/settings') {
         const { folder: selected } = JSON.parse(await body(req,16384));
-        if (typeof selected !== 'string' || !/^[A-Za-z]:[\\/]/.test(selected)) throw Error('Informe um caminho completo do Windows.');
-        const directory = path.resolve(selected);
-        await fs.mkdir(directory,{recursive:true});
-        await fs.writeFile(preferences,JSON.stringify({folder:directory}));
-        json(res,{ folder:directory });
+        json(res,{ folder:await setFolder(selected) });
         return;
       }
       if (url.pathname === '/api/save-preview') {
@@ -443,7 +455,7 @@ function startServer({catalogFetch,settingsPath} = {}) {
     server.listen(0, '127.0.0.1', () => {
       server.removeListener('error', reject);
       local = 'http://127.0.0.1:' + server.address().port;
-      resolve({ url: local, refreshSpliceAccess, historyFile, close: () => server.close() });
+      resolve({ url: local, refreshSpliceAccess, historyFile, folder, setFolder, close: () => server.close() });
     });
   });
 }

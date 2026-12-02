@@ -2,6 +2,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('betterSplice', {
   chooseDownloadFolder: () => ipcRenderer.invoke('choose-download-folder'),
+  openDownloadFolder: () => ipcRenderer.invoke('open-download-folder'),
   openSpliceSignIn: () => ipcRenderer.invoke('open-splice-sign-in'),
   refreshSpliceAccess: () => ipcRenderer.invoke('refresh-splice-access'),
   shouldShowWelcome: () => ipcRenderer.invoke('should-show-welcome'),

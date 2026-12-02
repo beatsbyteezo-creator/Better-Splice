@@ -1,4 +1,9 @@
-# Better Splice 1.2.2
+# Better Splice 1.2.3
+
+- A pasta de downloads é aplicada assim que é escolhida.
+- A aba Downloads mostra o destino atual, oferece acesso direto à pasta e exibe os nomes dos MP3 salvos no histórico.
+
+## 1.2.2
 
 - Play e pause centralizados nas formas de onda.
 - Menus, foco dos campos e barra de título seguem o tema.

@@ -245,10 +245,10 @@ if (!app.requestSingleInstanceLock()) {
       if (event.sender !== window?.webContents || event.senderFrame !== window.webContents.mainFrame) return null;
       const result = await dialog.showOpenDialog(window, {
         title: 'Escolher pasta de downloads',
-        defaultPath: app.getPath('downloads'),
+        defaultPath: await backend.folder(),
         properties: ['openDirectory', 'createDirectory']
       });
-      return result.canceled ? null : result.filePaths[0];
+      return result.canceled || !result.filePaths[0] ? null : backend.setFolder(result.filePaths[0]);
     });
     for (const [channel,action] of [
       ['open-splice-sign-in',openSpliceSignIn],
@@ -259,6 +259,12 @@ if (!app.requestSingleInstanceLock()) {
         if (theme === 'dark' || theme === 'light') window.setTitleBarOverlay(titleBars[theme]);
       }],
       ['reveal-download',async (event,id) => shell.showItemInFolder(await backend.historyFile(id))],
+      ['open-download-folder',async () => {
+        const directory = await backend.folder();
+        await fs.mkdir(directory,{recursive:true});
+        const error = await shell.openPath(directory);
+        if (error) throw new Error(error);
+      }],
       ['should-show-welcome',async () => {
         try { await fs.access(welcomeFile()); return false; }
         catch (error) { if (error.code === 'ENOENT') return true; throw error; }

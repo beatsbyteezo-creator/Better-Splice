@@ -196,7 +196,8 @@ function renderHistory() {
   const records = library.history.map(entry => {
     const row = item('article','','local-record');
     const details = item('div');
-    details.append(item('strong',entry.name),item('p',[entry.pack,entry.category,date.format(new Date(entry.savedAt))].filter(Boolean).join(' · '),'muted'));
+    const filename = entry.file?.split(/[\\/]/).at(-1) || entry.name;
+    details.append(item('strong',filename),item('p',[entry.pack,entry.category,date.format(new Date(entry.savedAt))].filter(Boolean).join(' · '),'muted'));
     row.append(details,button('Abrir na pasta',async () => {
       try { await window.betterSplice.revealDownload(entry.id); }
       catch (error) { notice(error.message.replace(/^.*?Error: /,'')); }
@@ -204,6 +205,7 @@ function renderHistory() {
     return row;
   });
   list.replaceChildren(...(records.length ? records : [item('p','Nenhum download registrado ainda.','muted')]));
+  $('#history-count').textContent = records.length ? number.format(records.length) + (records.length === 1 ? ' arquivo' : ' arquivos') : '';
 }
 function cover(pack, className) {
   if (!pack.image) return item('span','♪',className + ' sample-cover-fallback');
@@ -602,8 +604,6 @@ function fileRow(sample, pack, queue) {
     downloadStatus('Baixando ' + sample.name + '…',pack.image,'downloading');
     try {
       const saved = await api('save-preview?id=' + encodeURIComponent(sample.id),{method:'POST',signal:job.signal});
-      $('#last-save-path').textContent = saved.file;
-      $('#last-save').hidden = false;
       if (saved.entry) applyLibrary({...library,history:[saved.entry,...library.history]});
       if (activeView === 'preferences') renderHistory();
       downloadStatus('MP3 salvo em ' + saved.file,pack.image,'saved');
@@ -695,29 +695,30 @@ async function openPack(pack,page = 1) {
   }
 }
 function updateFolder(path) {
-  $('#folder').value = path;
+  $('#folder').textContent = path;
   $('#sample-folder').textContent = path;
   $('#sample-folder').title = path;
 }
-async function settings() {
+function settings() {
   show('preferences','settings');
   renderHistory();
-  try { updateFolder((await api('settings')).folder); }
-  catch (error) { notice(error.message); }
 }
-$('#choose-folder').onclick = async () => {
+async function chooseFolder() {
+  const buttons = [$('#top-settings'),$('#choose-folder')];
+  for (const button of buttons) button.disabled = true;
   try {
     const path = await window.betterSplice.chooseDownloadFolder();
-    if (path) $('#folder').value = path;
-  } catch (error) { notice(error.message); }
-};
-$('#folder-form').onsubmit = async event => {
-  event.preventDefault();
-  try {
-    const result = await api('settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({folder:$('#folder').value.trim()})});
-    updateFolder(result.folder);
-    notice('Pasta de downloads salva.');
-  } catch (error) { notice(error.message); }
+    if (path) {
+      updateFolder(path);
+      notice('Pasta de downloads atualizada.');
+    }
+  } catch (error) { notice(error.message.replace(/^.*?Error: /,'')); }
+  finally { for (const button of buttons) button.disabled = false; }
+}
+$('#choose-folder').onclick = $('#top-settings').onclick = chooseFolder;
+$('#open-folder').onclick = async () => {
+  try { await window.betterSplice.openDownloadFolder(); }
+  catch (error) { notice(error.message.replace(/^.*?Error: /,'')); }
 };
 function setTheme(theme) {
   document.body.dataset.theme = theme;
@@ -745,7 +746,7 @@ $('#new-releases').onclick = () => {
   $('#sort').value = 'recency';
   runSearch();
 };
-$('#settings').onclick = $('#top-settings').onclick = settings;
+$('#settings').onclick = settings;
 $('#favorites').onclick = () => {
   show('favorites-view','favorites');
   renderFavorites();
@@ -813,7 +814,9 @@ for (const mode of ['samples','packs']) {
     runSearch();
   };
 }
-api('settings').then(data => updateFolder(data.folder)).catch(error => notice(error.message));
+api('settings').then(data => {
+  if (!$('#sample-folder').textContent) updateFolder(data.folder);
+}).catch(error => notice(error.message));
 api('library').then(state => {
   applyLibrary(state);
   if (!volumeChanged) {
