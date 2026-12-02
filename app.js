@@ -689,7 +689,9 @@ function fileRow(sample, pack, queue) {
   play.disabled = !sample.hasPreview;
   play.dataset.id = sample.id;
   play.dataset.name = sample.name;
-  play.setAttribute('aria-label','Ouvir prévia de ' + sample.name);
+  const playing = !audio.paused && !audio.ended && playingSample?.id === sample.id;
+  row.classList.toggle('is-playing',playing);
+  play.setAttribute('aria-label',(playing ? 'Pausar prévia de ' : 'Ouvir prévia de ') + sample.name);
   if (sample.hasPreview) {
     const warm = () => {
       clearTimeout(previewWarmTimer);
@@ -712,7 +714,7 @@ function fileRow(sample, pack, queue) {
   if (sample.waveform) { waveWrap.append(wave); visibleWaves.observe(wave); }
   const title = item('div','','sample-content');
   const metadata = item('div','','sample-details');
-  for (const label of [sample.category,sample.bpm && sample.bpm + ' BPM',sample.key,sample.duration && (sample.duration / 1000).toFixed(2) + ' s'].filter(Boolean)) {
+  for (const label of [sample.category,sample.bpm && sample.bpm + ' BPM',sample.tonality || sample.key,sample.duration && (sample.duration / 1000).toFixed(2) + ' s'].filter(Boolean)) {
     metadata.append(item('span',label,'sample-detail'));
   }
   const downloaded = item('span','Baixado','sample-detail downloaded-badge');
@@ -750,7 +752,83 @@ function fileRow(sample, pack, queue) {
   row.append(actions);
   return row;
 }
-async function openPack(pack,page = 1) {
+function packSampleFilters(files,taxonomies,render) {
+  const panel = item('div','','pack-filters');
+  const controls = item('div','','pack-filter-controls');
+  const chips = item('div','','pack-filter-tags');
+  const tagCounts = new Map();
+  const selectedTags = new Set();
+  const selects = [];
+  for (const sample of files) {
+    for (const tag of new Set(sample.tags)) tagCounts.set(tag,(tagCounts.get(tag) || 0) + 1);
+  }
+  const tags = [...tagCounts.keys()].sort((a,b) => tagCounts.get(b) - tagCounts.get(a) || a.localeCompare(b));
+  const kinds = {loop:'Loop',oneshot:'One-shot'};
+  const groups = [
+    ['Instrumentos',tags.filter(tag => taxonomies[tag] === 'Instrument'),(sample,value) => sample.tags.includes(value)],
+    ['Gêneros',tags.filter(tag => taxonomies[tag] === 'Genre'),(sample,value) => sample.tags.includes(value)],
+    ['Tonalidade',[...new Set(files.map(sample => sample.tonality).filter(Boolean))].sort(),(sample,value) => sample.tonality === value],
+    ['BPM',[...new Set(files.map(sample => sample.bpm).filter(bpm => bpm > 0))].sort((a,b) => a - b),
+      (sample,value) => Number(sample.bpm) === Number(value)],
+    ['Tipo',Object.keys(kinds).filter(kind => files.some(sample => sample.kind === kind)),
+      (sample,value) => sample.kind === value,value => kinds[value]]
+  ];
+  for (const [label,values,matches,format = String] of groups) {
+    if (!values.length) continue;
+    const field = item('label','','pack-filter-field');
+    const select = item('select');
+    const any = item('option','Todos');
+    any.value = '';
+    select.append(any);
+    for (const value of values) {
+      const option = item('option',format(value));
+      option.value = String(value);
+      select.append(option);
+    }
+    select.onchange = () => render(1);
+    selects.push({select,matches});
+    field.append(item('span',label),select);
+    controls.append(field);
+  }
+  const extra = item('div','','pack-filter-tags pack-extra-tags');
+  extra.hidden = true;
+  const tagButtons = tags.map((tag,index) => {
+    const chip = button(tag,() => {
+      if (selectedTags.has(tag)) selectedTags.delete(tag);
+      else selectedTags.add(tag);
+      chip.setAttribute('aria-pressed',String(selectedTags.has(tag)));
+      render(1);
+    },'pack-filter-tag');
+    chip.setAttribute('aria-pressed','false');
+    chip.title = number.format(tagCounts.get(tag)) + ' samples';
+    (index < 10 ? chips : extra).append(chip);
+    return chip;
+  });
+  if (tags.length > 10) {
+    const more = button('Mais tags',() => {
+      extra.hidden = !extra.hidden;
+      more.textContent = extra.hidden ? 'Mais tags' : 'Menos tags';
+      more.setAttribute('aria-expanded',String(!extra.hidden));
+    },'pack-filter-tag');
+    more.setAttribute('aria-expanded','false');
+    chips.append(more);
+  }
+  const clear = button('Limpar filtros',() => {
+    for (const {select} of selects) select.value = '';
+    selectedTags.clear();
+    for (const chip of tagButtons) chip.setAttribute('aria-pressed','false');
+    render(1);
+  },'pack-filter-tag');
+  controls.append(clear);
+  panel.append(controls,chips,extra);
+  return {
+    panel,
+    matches:sample => selects.every(({select,matches}) => !select.value || matches(sample,select.value)) &&
+      [...selectedTags].every(tag => sample.tags.includes(tag))
+  };
+}
+
+async function openPack(pack) {
   if (activeView !== 'details') packReturn = {view:activeView,sidebar:activeSidebar,scroll:$('.shell').scrollTop,focus:document.activeElement};
   const details = $('#details');
   for (const wave of details.querySelectorAll('canvas')) visibleWaves.unobserve(wave);
@@ -781,9 +859,10 @@ async function openPack(pack,page = 1) {
   const filter = item('input');
   filter.type = 'search';
   filter.placeholder = 'Buscar por nome…';
-  filter.setAttribute('aria-label','Buscar samples nesta página');
+  filter.setAttribute('aria-label','Buscar samples por nome');
   field.append(filter);
   const status = item('span','','sample-filter-status');
+  status.setAttribute('aria-live','polite');
   const bar = item('div','','pack-loading-line sweep-line');
   bar.setAttribute('aria-label','Carregando arquivos');
   bar.setAttribute('role','status');
@@ -792,7 +871,8 @@ async function openPack(pack,page = 1) {
   const list = item('div','','sample-list');
   details.replaceChildren(navigation,head);
   try {
-    const data = await api('files?' + new URLSearchParams({id:pack.id,page}));
+    const route = 'files?' + new URLSearchParams({id:pack.id});
+    let data = await api(route);
     if (id !== request) return;
     bar.remove();
     head.classList.remove('is-loading');
@@ -800,20 +880,70 @@ async function openPack(pack,page = 1) {
       description.textContent = data.description;
       description.hidden = false;
     }
-    details.append(heading,toolbar,list);
-    const queue = data.files.filter(sample => sample.hasPreview);
-    const rows = data.files.map(sample => ({ sample, row:fileRow(sample,pack,queue) }));
-    list.append(...rows.map(entry => entry.row));
-    function filterRows() {
-      const query = filter.value.trim().toLocaleLowerCase();
-      for (const {sample,row} of rows) row.hidden = !sample.name.toLocaleLowerCase().includes(query);
-      status.textContent = rows.filter(entry => !entry.row.hidden).length + ' nesta página · ' + number.format(data.total) + ' samples';
-    }
-    filter.oninput = filterRows;
-    filterRows();
+    const progress = item('p','','pack-filter-progress');
+    progress.setAttribute('role','status');
     const pagination = item('nav','','pagination');
     pagination.setAttribute('aria-label','Paginação dos samples do pack');
-    details.append(renderPagination(pagination,page,data.pages,next => openPack(pack,next)));
+    details.append(heading,progress,toolbar,list,pagination);
+    const pageSize = data.files.length || 30;
+    let index;
+    let filters;
+    let page = 1;
+    let pageRequest = 0;
+    function render(next = page) {
+      const query = filter.value.trim().toLocaleLowerCase();
+      const files = (index?.files || data.files).filter(sample =>
+        sample.name.toLocaleLowerCase().includes(query) && (!filters || filters.matches(sample)));
+      const pages = index ? Math.ceil(files.length / pageSize) : data.pages;
+      page = Math.min(next,Math.max(1,pages));
+      const visible = index ? files.slice((page - 1) * pageSize,page * pageSize) : files;
+      const queue = visible.filter(sample => sample.hasPreview);
+      for (const wave of list.querySelectorAll('canvas')) visibleWaves.unobserve(wave);
+      list.replaceChildren(...visible.map(sample => fileRow(sample,pack,queue)));
+      if (!visible.length) list.append(item('p','Nenhum sample encontrado.','pack-filter-progress'));
+      status.textContent = index ? number.format(files.length) + ' de ' + number.format(index.files.length) + ' samples'
+        : (query ? number.format(files.length) + ' nesta página · ' : '') + number.format(data.total) + ' samples';
+      renderPagination(pagination,page,pages,go);
+    }
+    async function go(next) {
+      if (!index) {
+        const pending = ++pageRequest;
+        try {
+          const result = await api(route + '&page=' + next);
+          if (id !== request || index || pending !== pageRequest) return;
+          data = result;
+        } catch (error) {
+          if (id === request && !index && pending === pageRequest) notice(error.message);
+          return;
+        }
+      }
+      render(next);
+      toolbar.scrollIntoView({block:'nearest'});
+    }
+    async function loadFilters() {
+      progress.textContent = 'Carregando filtros do pack…';
+      try {
+        index = data.pages <= 1 ? data : await api(route + '&scope=pack');
+        if (id !== request) return;
+        filters = packSampleFilters(index.files,index.taxonomies,render);
+        if (index.files.length < index.total) {
+          progress.textContent = 'Filtros disponíveis para ' + number.format(index.files.length) +
+            ' dos ' + number.format(index.total) + ' samples informados pelo catálogo.';
+          progress.before(filters.panel);
+        } else {
+          progress.replaceWith(filters.panel);
+        }
+        render(filter.value.trim() ? 1 : page);
+      } catch (error) {
+        if (id === request) {
+          progress.textContent = 'Filtros do pack indisponíveis. A busca por nome funciona na página atual. ';
+          progress.append(button('Tentar novamente',loadFilters,'pack-filter-tag'));
+        }
+      }
+    }
+    filter.oninput = () => render(index ? 1 : page);
+    render();
+    void loadFilters();
   } catch (error) {
     if (id === request) {
       bar.remove();

@@ -141,6 +141,41 @@ body.studio[data-theme="dark"] { background:radial-gradient(ellipse at 64% -35%,
 .results-heading select { color:inherit; padding:8px; border-radius:8px; border:1px solid var(--studio-border); background:var(--studio-surface); }
 .studio[data-theme="dark"] :is(#sort,#genre) { color-scheme:dark; }
 .studio[data-theme="light"] :is(#sort,#genre) { color-scheme:light; }
+
+.pack-filters {
+  display: grid;
+  gap: 10px;
+  margin-inline: 22px;
+  padding: 8px 0 12px;
+  border-bottom: 1px solid color-mix(in srgb, currentColor 14%, transparent);
+}
+.pack-filter-controls, .pack-filter-tags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 7px;
+}
+.pack-filter-field { display: grid; gap: 5px; min-width: 88px; font-size: 12px; }
+.pack-filter-field select, .pack-filter-tag {
+  padding: 6px 10px;
+  border: 1px solid color-mix(in srgb, currentColor 23%, transparent);
+  border-radius: 7px;
+  background: color-mix(in srgb, currentColor 5%, transparent);
+  color: inherit;
+  font: inherit;
+}
+.pack-filter-field select { height: 34px; max-width: 180px; }
+.studio[data-theme="light"] .pack-filter-field select { color-scheme: light; }
+.pack-filter-tag { font-size: 12px; cursor: pointer; }
+.pack-filter-tag:hover, .pack-filter-tag[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  border-color: var(--accent);
+}
+.pack-filter-tags[hidden] { display: none; }
+.pack-filter-progress { margin: 6px 22px; padding: 8px 0; font-size: 12px; }
+@media (max-width: 720px) {
+  .pack-filters, .pack-filter-progress { margin-inline: 14px; }
+}
 .studio :is(#sort,#genre) option { background:var(--studio-surface); color:var(--studio-menu-text); }
 @supports (appearance:base-select) {
   .studio :is(#sort,#genre), .studio :is(#sort,#genre)::picker(select) { appearance:base-select; }

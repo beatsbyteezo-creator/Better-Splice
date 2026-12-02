@@ -1,4 +1,9 @@
-# Better Splice 1.2.8
+# Better Splice 1.2.9
+
+- Filtros por instrumento, gênero, tonalidade, BPM, tipo e tags com base nos samples de cada pack.
+- Os filtros podem ser combinados com a busca por nome e valem para todas as páginas carregadas.
+
+## 1.2.8
 
 - As prévias dos packs exibem a forma de onda do próprio áudio e mostram a porcentagem de carregamento.
 - Durante o uso, novas versões aparecem em um aviso acima do player. Na próxima abertura, uma atualização pendente passa a ser obrigatória.

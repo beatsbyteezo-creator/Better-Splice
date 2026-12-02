@@ -20,6 +20,7 @@ const defaultFolder = path.join(homedir(), 'Downloads', 'Better Splice');
 const collections = new Set(['hip-hop','house','pop','trap','rnb','techno','cinematic','ambient','synthwave']);
 const catalog = new Map();
 const cache = new Map();
+const packIndexes = new Map();
 const samples = new Map();
 const previewCache = new Map();
 const samplePreviewPattern = /^\/audio_samples\/[a-f0-9]{64}(?:-scrambled)?\/[a-f0-9]{64}\.mp3$/i;
@@ -120,11 +121,12 @@ function classify(tags) {
   return aliases[selected || tags[0]] || tags[0] || 'outros';
 }
 
-async function loadFiles(pack, page) {
+async function loadFiles(pack, page, indexing = false) {
   if (!pack.official.startsWith(origin + '/sounds/packs/')) throw new Error('Pack sem página de arquivos.');
   const url = pack.official + '/samples?page=' + page;
-  const options = { timeout: 19000, windowsHide: true, maxBuffer: 8 * 1024 * 1024 };
-  const { stdout } = await exec('curl.exe', ['--fail','--silent','--show-error','--location','--proto','=https','--max-time','17',url], options);
+  const options = { timeout: indexing ? 45000 : 19000, windowsHide: true, maxBuffer: 8 * 1024 * 1024 };
+  const retry = indexing ? ['--retry','2','--retry-max-time','30'] : [];
+  const { stdout } = await exec('curl.exe', ['--fail','--silent','--show-error','--location','--proto','=https','--max-time','17',...retry,url], options);
   const source = searchResult(stdout, page, items => !items.length || items[0].asset_type_slug === 'sample');
   let description = '';
   for (const match of stdout.matchAll(/<script\b[^>]*data-sveltekit-fetched[^>]*>([\s\S]*?)<\/script>/g)) {
@@ -136,10 +138,37 @@ async function loadFiles(pack, page) {
       }
     } catch { /* Skip unrelated page data. */ }
   }
-  return { ...formatSamples(source,page, {pack,page}), description };
+  const taxonomies = Object.fromEntries((source.tag_summary || []).map(({tag}) => [tag.label,tag.taxonomy?.name]));
+  return { ...formatSamples(source,page, {pack,page}), description, taxonomies };
+}
+
+function indexPack(pack) {
+  const cached = packIndexes.get(pack.id);
+  if (cached && (!cached.expires || cached.expires > Date.now())) return cached.task;
+  const entry = { task: (async () => {
+    const first = await loadFiles(pack,1,true);
+    const pages = [first];
+    for (let page = 2; page <= first.pages; page += 2) {
+      const batch = Array.from({length:Math.min(2,first.pages - page + 1)},(_,offset) => loadFiles(pack,page + offset,true));
+      pages.push(...await Promise.all(batch));
+    }
+    const files = new Map(pages.flatMap(({files}) => files.map(sample => [sample.id,sample])));
+    return { files:[...files.values()], total:first.total,
+      taxonomies:Object.assign({},...pages.map(page => page.taxonomies)) };
+  })() };
+  packIndexes.set(pack.id,entry);
+  entry.task.then(() => {
+    entry.expires = Date.now() + 120000;
+    if (packIndexes.size > 12) {
+      const oldest = [...packIndexes].find(([id,value]) => id !== pack.id && value.expires);
+      if (oldest) packIndexes.delete(oldest[0]);
+    }
+  },() => { if (packIndexes.get(pack.id) === entry) packIndexes.delete(pack.id); });
+  return entry.task;
 }
 
 function formatSamples(source,page,locator) {
+  const modes = {major:'maj',minor:'min',maj:'maj',min:'min'};
   const files = source.items.filter(item => typeof item.name === 'string').map(item => {
     const tags = (item.tags || []).map(tag => tag.label).filter(Boolean);
     const waveform = item.files?.find(file => file.asset_file_type_slug === 'waveform' && wavePattern.test(file.url))?.url;
@@ -150,8 +179,10 @@ function formatSamples(source,page,locator) {
     const relative = item.name.split('/');
     const parent = item.parents?.items?.[0];
     const image = parent?.files?.find(file => file.asset_file_type_slug === 'cover_image' && file.url?.startsWith('https://splice-res.cloudinary.com/'))?.url;
+    const tonality = item.key && [item.key[0].toUpperCase() + item.key.slice(1),modes[item.chord_type]].filter(Boolean).join(' ');
     const record = { id: item.uuid, name: relative.at(-1), tags, category: classify(tags),
-      duration: item.duration, bpm: item.bpm, key: item.key, waveform, packName: parent?.name, image };
+      duration: item.duration, bpm: item.bpm, key: item.key, tonality, kind:item.asset_category_slug,
+      waveform, packName: parent?.name, image };
     samples.set(record.id, { ...record, preview: publicPreview, locator });
     return { ...record, hasPreview: Boolean(publicPreview) };
   });
@@ -398,7 +429,7 @@ const server = http.createServer(async (req, res) => {
       const page = Number(url.searchParams.get('page') || 1);
       if (!pack || !Number.isSafeInteger(page) || page < 1 || page > 1000) { res.writeHead(404).end(); return; }
       catalog.set(id,pack);
-      json(res,await loadFiles(pack,page));
+      json(res,await (url.searchParams.get('scope') === 'pack' ? indexPack(pack) : loadFiles(pack,page)));
       return;
     }
     if (url.pathname === '/api/wave') {
