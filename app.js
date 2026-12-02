@@ -752,17 +752,18 @@ function fileRow(sample, pack, queue) {
   row.append(actions);
   return row;
 }
-function packSampleFilters(files,taxonomies,render) {
+function packSampleFilters(files,taxonomies,state,render) {
   const panel = item('div','','pack-filters');
   const controls = item('div','','pack-filter-controls');
   const chips = item('div','','pack-filter-tags');
   const tagCounts = new Map();
-  const selectedTags = new Set();
+  const {selectedTags,values:selectedValues} = state;
   const selects = [];
   for (const sample of files) {
     for (const tag of new Set(sample.tags)) tagCounts.set(tag,(tagCounts.get(tag) || 0) + 1);
   }
   const tags = [...tagCounts.keys()].sort((a,b) => tagCounts.get(b) - tagCounts.get(a) || a.localeCompare(b));
+  for (const tag of selectedTags) if (!tagCounts.has(tag)) tags.push(tag);
   const kinds = {loop:'Loop',oneshot:'One-shot'};
   const groups = [
     ['Instrumentos',tags.filter(tag => taxonomies[tag] === 'Instrument'),(sample,value) => sample.tags.includes(value)],
@@ -774,6 +775,8 @@ function packSampleFilters(files,taxonomies,render) {
       (sample,value) => sample.kind === value,value => kinds[value]]
   ];
   for (const [label,values,matches,format = String] of groups) {
+    const current = selectedValues.get(label);
+    if (current && !values.some(value => String(value) === current)) values.push(current);
     if (!values.length) continue;
     const field = item('label','','pack-filter-field');
     const select = item('select');
@@ -785,39 +788,46 @@ function packSampleFilters(files,taxonomies,render) {
       option.value = String(value);
       select.append(option);
     }
-    select.onchange = () => render(1);
+    select.value = current || '';
+    select.onchange = () => {
+      if (select.value) selectedValues.set(label,select.value);
+      else selectedValues.delete(label);
+      render();
+    };
     selects.push({select,matches});
     field.append(item('span',label),select);
     controls.append(field);
   }
   const extra = item('div','','pack-filter-tags pack-extra-tags');
-  extra.hidden = true;
+  extra.hidden = !state.expanded;
   const tagButtons = tags.map((tag,index) => {
     const chip = button(tag,() => {
       if (selectedTags.has(tag)) selectedTags.delete(tag);
       else selectedTags.add(tag);
       chip.setAttribute('aria-pressed',String(selectedTags.has(tag)));
-      render(1);
+      render();
     },'pack-filter-tag');
-    chip.setAttribute('aria-pressed','false');
-    chip.title = number.format(tagCounts.get(tag)) + ' samples';
+    chip.setAttribute('aria-pressed',String(selectedTags.has(tag)));
+    if (tagCounts.has(tag)) chip.title = number.format(tagCounts.get(tag)) + ' samples';
     (index < 10 ? chips : extra).append(chip);
     return chip;
   });
   if (tags.length > 10) {
-    const more = button('Mais tags',() => {
+    const more = button(extra.hidden ? 'Mais tags' : 'Menos tags',() => {
       extra.hidden = !extra.hidden;
+      state.expanded = !extra.hidden;
       more.textContent = extra.hidden ? 'Mais tags' : 'Menos tags';
       more.setAttribute('aria-expanded',String(!extra.hidden));
     },'pack-filter-tag');
-    more.setAttribute('aria-expanded','false');
+    more.setAttribute('aria-expanded',String(!extra.hidden));
     chips.append(more);
   }
   const clear = button('Limpar filtros',() => {
     for (const {select} of selects) select.value = '';
+    selectedValues.clear();
     selectedTags.clear();
     for (const chip of tagButtons) chip.setAttribute('aria-pressed','false');
-    render(1);
+    render();
   },'pack-filter-tag');
   controls.append(clear);
   panel.append(controls,chips,extra);
@@ -884,12 +894,27 @@ async function openPack(pack) {
     progress.setAttribute('role','status');
     const pagination = item('nav','','pagination');
     pagination.setAttribute('aria-label','Paginação dos samples do pack');
-    details.append(heading,progress,toolbar,list,pagination);
+    const filterPanel = item('div');
+    details.append(heading,filterPanel,progress,toolbar,list,pagination);
     const pageSize = data.files.length || 30;
     let index;
     let filters;
     let page = 1;
     let pageRequest = 0;
+    const state = {values:new Map(),selectedTags:new Set(),expanded:false};
+    const hasFilters = () => state.values.size > 0 || state.selectedTags.size > 0;
+    function updateFilters(source) {
+      const active = document.activeElement;
+      const focused = filterPanel.contains(active);
+      const key = focused && (active.tagName === 'SELECT' ? active.previousElementSibling.textContent : active.textContent);
+      filters = packSampleFilters(source.files,source.taxonomies,state,() => render(index ? 1 : page));
+      filterPanel.replaceChildren(filters.panel);
+      if (focused) {
+        const control = [...filterPanel.querySelectorAll('select,button')].find(node =>
+          node.tagName === active.tagName && (node.tagName === 'SELECT' ? node.previousElementSibling.textContent : node.textContent) === key);
+        control?.focus({preventScroll:true});
+      }
+    }
     function render(next = page) {
       const query = filter.value.trim().toLocaleLowerCase();
       const files = (index?.files || data.files).filter(sample =>
@@ -902,7 +927,7 @@ async function openPack(pack) {
       list.replaceChildren(...visible.map(sample => fileRow(sample,pack,queue)));
       if (!visible.length) list.append(item('p','Nenhum sample encontrado.','pack-filter-progress'));
       status.textContent = index ? number.format(files.length) + ' de ' + number.format(index.files.length) + ' samples'
-        : (query ? number.format(files.length) + ' nesta página · ' : '') + number.format(data.total) + ' samples';
+        : (query || hasFilters() ? number.format(files.length) + ' nesta página · ' : '') + number.format(data.total) + ' samples';
       renderPagination(pagination,page,pages,go);
     }
     async function go(next) {
@@ -912,6 +937,7 @@ async function openPack(pack) {
           const result = await api(route + '&page=' + next);
           if (id !== request || index || pending !== pageRequest) return;
           data = result;
+          updateFilters(data);
         } catch (error) {
           if (id === request && !index && pending === pageRequest) notice(error.message);
           return;
@@ -921,27 +947,31 @@ async function openPack(pack) {
       toolbar.scrollIntoView({block:'nearest'});
     }
     async function loadFilters() {
-      progress.textContent = 'Carregando filtros do pack…';
+      if (data.pages > 1) progress.textContent = 'Filtrando nesta página enquanto o restante do pack carrega…';
       try {
-        index = data.pages <= 1 ? data : await api(route + '&scope=pack');
+        const result = data.pages <= 1 ? data : await api(route + '&scope=pack');
+        while (id === request && filterPanel.querySelector('select:open')) {
+          await new Promise(resolve => setTimeout(resolve,120));
+        }
         if (id !== request) return;
-        filters = packSampleFilters(index.files,index.taxonomies,render);
+        index = result;
+        updateFilters(index);
         if (index.files.length < index.total) {
           progress.textContent = 'Filtros disponíveis para ' + number.format(index.files.length) +
             ' dos ' + number.format(index.total) + ' samples informados pelo catálogo.';
-          progress.before(filters.panel);
         } else {
-          progress.replaceWith(filters.panel);
+          progress.remove();
         }
-        render(filter.value.trim() ? 1 : page);
+        render(filter.value.trim() || hasFilters() ? 1 : page);
       } catch (error) {
         if (id === request) {
-          progress.textContent = 'Filtros do pack indisponíveis. A busca por nome funciona na página atual. ';
+          progress.textContent = 'Os filtros estão limitados à página atual. ';
           progress.append(button('Tentar novamente',loadFilters,'pack-filter-tag'));
         }
       }
     }
     filter.oninput = () => render(index ? 1 : page);
+    if (data.pages > 1) updateFilters(data);
     render();
     void loadFilters();
   } catch (error) {

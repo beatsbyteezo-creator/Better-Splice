@@ -1,4 +1,9 @@
-# Better Splice 1.2.11
+# Better Splice 1.2.12
+
+- Os filtros aparecem junto com a primeira página de samples. A seleção é preservada quando os resultados passam a cobrir o pack inteiro.
+- As páginas já carregadas são reaproveitadas para evitar requisições duplicadas.
+
+## 1.2.11
 
 - A barra de rolagem dos menus de filtro ficou mais fina e acompanha as cores dos temas claro e escuro.
 

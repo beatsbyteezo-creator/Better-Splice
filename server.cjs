@@ -21,6 +21,7 @@ const collections = new Set(['hip-hop','house','pop','trap','rnb','techno','cine
 const catalog = new Map();
 const cache = new Map();
 const packIndexes = new Map();
+const packPages = new Map();
 const samples = new Map();
 const previewCache = new Map();
 const samplePreviewPattern = /^\/audio_samples\/[a-f0-9]{64}(?:-scrambled)?\/[a-f0-9]{64}\.mp3$/i;
@@ -142,14 +143,31 @@ async function loadFiles(pack, page, indexing = false) {
   return { ...formatSamples(source,page, {pack,page}), description, taxonomies };
 }
 
+function readPackPage(pack,page,indexing = false) {
+  const key = JSON.stringify([pack.id,page]);
+  const cached = packPages.get(key);
+  if (cached && (!cached.expires || cached.expires > Date.now())) return cached.task;
+  const entry = { task:loadFiles(pack,page,indexing) };
+  packPages.delete(key);
+  packPages.set(key,entry);
+  entry.task.then(() => {
+    entry.expires = Date.now() + 120000;
+    if (packPages.size > 120) {
+      const oldest = [...packPages].find(([id,value]) => id !== key && value.expires);
+      if (oldest) packPages.delete(oldest[0]);
+    }
+  },() => { if (packPages.get(key) === entry) packPages.delete(key); });
+  return entry.task;
+}
+
 function indexPack(pack) {
   const cached = packIndexes.get(pack.id);
   if (cached && (!cached.expires || cached.expires > Date.now())) return cached.task;
   const entry = { task: (async () => {
-    const first = await loadFiles(pack,1,true);
+    const first = await readPackPage(pack,1,true);
     const pages = [first];
     for (let page = 2; page <= first.pages; page += 2) {
-      const batch = Array.from({length:Math.min(2,first.pages - page + 1)},(_,offset) => loadFiles(pack,page + offset,true));
+      const batch = Array.from({length:Math.min(2,first.pages - page + 1)},(_,offset) => readPackPage(pack,page + offset,true));
       pages.push(...await Promise.all(batch));
     }
     const files = new Map(pages.flatMap(({files}) => files.map(sample => [sample.id,sample])));
@@ -429,7 +447,7 @@ const server = http.createServer(async (req, res) => {
       const page = Number(url.searchParams.get('page') || 1);
       if (!pack || !Number.isSafeInteger(page) || page < 1 || page > 1000) { res.writeHead(404).end(); return; }
       catalog.set(id,pack);
-      json(res,await (url.searchParams.get('scope') === 'pack' ? indexPack(pack) : loadFiles(pack,page)));
+      json(res,await (url.searchParams.get('scope') === 'pack' ? indexPack(pack) : readPackPage(pack,page)));
       return;
     }
     if (url.pathname === '/api/wave') {
