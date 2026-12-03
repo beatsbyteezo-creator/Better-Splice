@@ -1,6 +1,7 @@
 const $ = selector => document.querySelector(selector);
 const audio = $('audio');
 const number = new Intl.NumberFormat('pt-BR');
+const sampleSeconds = new Intl.NumberFormat('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2});
 let current;
 let request = 0;
 const dock = $('#bottom-player');
@@ -1047,8 +1048,9 @@ function previewDragHandle(sample, reload) {
   });
   return handle;
 }
-function fileRow(sample, pack, queue) {
+function fileRow(sample, pack, queue, {showCover = true} = {}) {
   const row = item('article','','sample');
+  const displayName = sample.name.replace(/\.[^.]+$/,'') || sample.name;
   const play = button('',() => playSample(sample,pack,queue),'sample-play');
   play.disabled = !sample.hasPreview;
   play.dataset.id = sample.id;
@@ -1081,15 +1083,20 @@ function fileRow(sample, pack, queue) {
   if (playingSample?.id === sample.id) queueMicrotask(paintPlayerWave);
   const title = item('div','','sample-content');
   const metadata = item('div','','sample-details');
-  for (const label of [sample.category,sample.bpm && sample.bpm + ' BPM',sample.tonality || sample.key,sample.duration && (sample.duration / 1000).toFixed(2) + ' s'].filter(Boolean)) {
+  const duration = Number.isFinite(sample.duration) ? sampleSeconds.format(sample.duration / 1000) + ' s' : '';
+  for (const label of [sample.category,sample.bpm && sample.bpm + ' BPM',sample.tonality || sample.key,duration].filter(Boolean)) {
     metadata.append(item('span',label,'sample-detail'));
   }
   const downloaded = item('span','Baixado','sample-detail downloaded-badge');
   downloaded.dataset.sample = sample.id;
   downloaded.hidden = !downloadedSamples.has(sample.id);
   metadata.append(downloaded);
-  title.append(item('div',sample.name,'sample-title'),metadata);
-  row.append(play,cover(pack,'sample-cover'),waveWrap,title);
+  const name = item('div',displayName,'sample-title');
+  name.title = displayName;
+  title.append(name,metadata);
+  row.append(play);
+  if (showCover) row.append(cover(pack,'sample-cover'));
+  row.append(waveWrap,title);
   const actions = item('div','','sample-actions');
   actions.append(favoriteButton('sample',sample));
   if (sample.hasPreview && window.betterSplice?.preparePreviewDrag) {
@@ -1099,7 +1106,7 @@ function fileRow(sample, pack, queue) {
       if (!response.ok) throw new Error('Prévia indisponível.');
     }));
   }
-  if (sample.hasPreview) actions.append(button('Baixar MP3',async event => {
+  if (sample.hasPreview) actions.append(button('Baixar prévia MP3',async event => {
     if (activeDownload) { notice('Aguarde o download atual ou cancele para baixar outro sample.'); return; }
     const control = event.currentTarget;
     const job = new AbortController();
@@ -1120,16 +1127,18 @@ function fileRow(sample, pack, queue) {
     } finally {
       activeDownload = null;
       control.disabled = false;
-      control.textContent = 'Baixar MP3';
+      control.textContent = 'Baixar prévia MP3';
     }
   },'sample-download'));
   row.append(actions);
   return row;
 }
-function packSampleFilters(files,taxonomies,state,render) {
+function packSampleFilters(files,taxonomies,state,render,toolbar) {
   const panel = item('div','','pack-filters');
   const controls = item('div','','pack-filter-controls');
-  const chips = item('div','','pack-filter-tags');
+  const chips = item('div','','pack-filter-tags pack-active-filters');
+  chips.setAttribute('role','group');
+  chips.setAttribute('aria-label','Filtros ativos');
   const tagCounts = new Map();
   const {selectedTags,values:selectedValues} = state;
   const selects = [];
@@ -1166,45 +1175,81 @@ function packSampleFilters(files,taxonomies,state,render) {
     select.onchange = () => {
       if (select.value) selectedValues.set(label,select.value);
       else selectedValues.delete(label);
-      render();
+      updateSelection();
     };
-    selects.push({select,matches});
+    selects.push({label,select,matches,format});
     field.append(item('span',label),select);
     controls.append(field);
   }
   const extra = item('div','','pack-filter-tags pack-extra-tags');
+  extra.id = 'pack-extra-tags';
+  extra.setAttribute('role','group');
+  extra.setAttribute('aria-label','Etiquetas do pack');
   extra.hidden = !state.expanded;
-  const tagButtons = tags.map((tag,index) => {
-    const chip = button(tag,() => {
+  const tagButtons = new Map(tags.map(tag => {
+    const control = button(tag,() => {
       if (selectedTags.has(tag)) selectedTags.delete(tag);
       else selectedTags.add(tag);
-      chip.setAttribute('aria-pressed',String(selectedTags.has(tag)));
-      render();
+      updateSelection();
     },'pack-filter-tag');
-    chip.setAttribute('aria-pressed',String(selectedTags.has(tag)));
-    if (tagCounts.has(tag)) chip.title = number.format(tagCounts.get(tag)) + ' samples';
-    (index < 10 ? chips : extra).append(chip);
-    return chip;
-  });
-  if (tags.length > 10) {
-    const more = button(extra.hidden ? 'Mais tags' : 'Menos tags',() => {
-      extra.hidden = !extra.hidden;
-      state.expanded = !extra.hidden;
-      more.textContent = extra.hidden ? 'Mais tags' : 'Menos tags';
-      more.setAttribute('aria-expanded',String(!extra.hidden));
-    },'pack-filter-tag');
+    if (tagCounts.has(tag)) control.title = number.format(tagCounts.get(tag)) + ' samples';
+    extra.append(control);
+    return [tag,control];
+  }));
+  const more = button('Mais tags',() => {
+    state.expanded = !state.expanded;
+    updateExpansion();
+  },'pack-filter-tag');
+  more.setAttribute('aria-controls',extra.id);
+  function updateExpansion() {
+    extra.hidden = !state.expanded;
+    more.textContent = extra.hidden ? 'Mais tags' : 'Menos tags';
     more.setAttribute('aria-expanded',String(!extra.hidden));
-    chips.append(more);
+  }
+  function selectionChip(label, remove) {
+    const chip = button(label + ' ×',remove,'pack-filter-tag pack-active-filter');
+    chip.setAttribute('aria-label','Remover filtro ' + label);
+    return chip;
+  }
+  function refreshChips() {
+    const selections = [];
+    for (const {label,select,format} of selects) {
+      if (!select.value) continue;
+      selections.push(selectionChip(label + ': ' + format(select.value),() => {
+        select.value = '';
+        select.onchange();
+        select.focus({preventScroll:true});
+      }));
+    }
+    for (const [tag,control] of tagButtons) {
+      const selected = selectedTags.has(tag);
+      control.setAttribute('aria-pressed',String(selected));
+      if (!selected) continue;
+      selections.push(selectionChip(tag,() => {
+        selectedTags.delete(tag);
+        updateSelection();
+        (extra.hidden ? more : control).focus({preventScroll:true});
+      }));
+    }
+    chips.replaceChildren(...selections);
+    chips.hidden = !selections.length;
+  }
+  function updateSelection() {
+    refreshChips();
+    render();
   }
   const clear = button('Limpar filtros',() => {
     for (const {select} of selects) select.value = '';
     selectedValues.clear();
     selectedTags.clear();
-    for (const chip of tagButtons) chip.setAttribute('aria-pressed','false');
-    render();
+    updateSelection();
   },'pack-filter-tag');
   controls.append(clear);
+  if (tags.length) controls.append(more);
+  controls.append(toolbar);
   panel.append(controls,chips,extra);
+  updateExpansion();
+  refreshChips();
   return {
     panel,
     matches:sample => selects.every(({select,matches}) => !select.value || matches(sample,select.value)) &&
@@ -1229,7 +1274,9 @@ async function openPack(pack) {
   },'pack-back-button'));
   const head = item('article','','pack-head is-loading');
   const info = item('div','','pack-info');
-  info.append(item('p',pack.maker,'pack-creator'),item('h1',pack.name,'pack-title'),favoriteButton('pack',pack));
+  const title = item('div','','pack-title-row');
+  title.append(item('h1',pack.name,'pack-title'),favoriteButton('pack',pack));
+  info.append(item('p',pack.maker,'pack-creator'),title);
   if (pack.genre) info.append(item('span',pack.genre,'sample-detail'));
   const description = item('p','','pack-description');
   description.hidden = true;
@@ -1264,12 +1311,13 @@ async function openPack(pack) {
       description.textContent = data.description;
       description.hidden = false;
     }
-    const progress = item('p','','pack-filter-progress');
+    const progress = item('div','','pack-filter-progress');
     progress.setAttribute('role','status');
+    progress.hidden = true;
     const pagination = item('nav','','pagination');
     pagination.setAttribute('aria-label','Paginação dos samples do pack');
     const filterPanel = item('div');
-    details.append(heading,filterPanel,progress,toolbar,list,pagination);
+    details.append(heading,filterPanel,progress,list,pagination);
     const pageSize = data.files.length || 30;
     let index;
     let filters;
@@ -1281,12 +1329,12 @@ async function openPack(pack) {
       const active = document.activeElement;
       const focused = filterPanel.contains(active);
       const key = focused && (active.tagName === 'SELECT' ? active.previousElementSibling.textContent : active.textContent);
-      filters = packSampleFilters(source.files,source.taxonomies,state,() => render(index ? 1 : page));
+      filters = packSampleFilters(source.files,source.taxonomies,state,() => render(index ? 1 : page),toolbar);
       filterPanel.replaceChildren(filters.panel);
       if (focused) {
         const control = [...filterPanel.querySelectorAll('select,button')].find(node =>
           node.tagName === active.tagName && (node.tagName === 'SELECT' ? node.previousElementSibling.textContent : node.textContent) === key);
-        control?.focus({preventScroll:true});
+        (active === filter ? filter : control)?.focus({preventScroll:true});
       }
     }
     function render(next = page) {
@@ -1298,9 +1346,10 @@ async function openPack(pack) {
       const visible = index ? files.slice((page - 1) * pageSize,page * pageSize) : files;
       const queue = visible.filter(sample => sample.hasPreview);
       for (const wave of list.querySelectorAll('canvas')) visibleWaves.unobserve(wave);
-      list.replaceChildren(...visible.map(sample => fileRow(sample,pack,queue)));
+      list.replaceChildren(...visible.map(sample => fileRow(sample,pack,queue,{showCover:false})));
       if (!visible.length) list.append(item('p','Nenhum sample encontrado.','pack-filter-progress'));
-      status.textContent = index ? number.format(files.length) + ' de ' + number.format(index.files.length) + ' samples'
+      status.textContent = index ? number.format(files.length) +
+        (query || hasFilters() ? ' de ' + number.format(index.files.length) : '') + ' samples'
         : (query || hasFilters() ? number.format(files.length) + ' nesta página · ' : '') + number.format(data.total) + ' samples';
       renderPagination(pagination,page,pages,go);
     }
@@ -1321,7 +1370,13 @@ async function openPack(pack) {
       toolbar.scrollIntoView({block:'nearest'});
     }
     async function loadFilters() {
-      if (data.pages > 1) progress.textContent = 'Filtrando nesta página enquanto o restante do pack carrega…';
+      if (data.pages > 1) {
+        const indicator = item('progress');
+        indicator.setAttribute('aria-label','Carregando o restante do pack');
+        progress.hidden = false;
+        progress.replaceChildren(indicator,item('span',number.format(data.files.length) + ' de ' +
+          number.format(data.total) + ' samples disponíveis · Carregando o restante do pack…'));
+      }
       try {
         const result = data.pages <= 1 ? data : await api(route + '&scope=pack');
         while (id === request && filterPanel.querySelector('select:open')) {
@@ -1331,6 +1386,7 @@ async function openPack(pack) {
         index = result;
         updateFilters(index);
         if (index.files.length < index.total) {
+          progress.hidden = false;
           progress.textContent = 'Filtros disponíveis para ' + number.format(index.files.length) +
             ' dos ' + number.format(index.total) + ' samples informados pelo catálogo.';
         } else {
@@ -1339,6 +1395,7 @@ async function openPack(pack) {
         render(filter.value.trim() || hasFilters() ? 1 : page);
       } catch (error) {
         if (id === request) {
+          progress.hidden = false;
           progress.textContent = 'Os filtros estão limitados à página atual. ';
           progress.append(button('Tentar novamente',loadFilters,'pack-filter-tag'));
         }

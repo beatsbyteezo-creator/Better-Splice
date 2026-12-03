@@ -162,7 +162,7 @@ function load(page, genre, term, sort, refresh) {
 }
 
 function classify(tags) {
-  const aliases = { vocals:'vocal', drums:'drums', percussion:'percussao', hats:'hi-hat', kicks:'kick', snares:'snare', claps:'clap', keys:'teclas', synth:'synth', fx:'efeitos', guitar:'guitarra', bass:'baixo', cymbals:'pratos', rides:'ride', shakers:'shaker', rims:'rim', '808':'808', loops:'loops' };
+  const aliases = { vocals:'vocal', drums:'drums', percussion:'percussão', hats:'hi-hat', kicks:'kick', snares:'snare', claps:'clap', keys:'teclas', synth:'synth', fx:'efeitos', guitar:'guitarra', bass:'baixo', cymbals:'pratos', rides:'ride', shakers:'shaker', rims:'rim', '808':'808', loops:'loops' };
   const priorities = ['vocals','kicks','snares','hats','claps','808','rides','cymbals','shakers','rims','percussion','drums','guitar','keys','synth','bass','fx'];
   const selected = priorities.find(tag => tags.includes(tag));
   return aliases[selected || tags[0]] || tags[0] || 'outros';
@@ -489,7 +489,8 @@ async function body(req, limit) {
 }
 
 async function saveAudio(category, filename, bytes) {
-  const destination = path.join(await folder(), safeName(category));
+  // Keep existing percussion downloads in the same directory.
+  const destination = path.join(await folder(), safeName(category === 'percussão' ? 'percussao' : category));
   await fs.mkdir(destination,{recursive:true});
   const ext = path.extname(filename);
   const name = safeName(path.basename(filename,ext));

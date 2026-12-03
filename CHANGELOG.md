@@ -1,4 +1,11 @@
-# Better Splice 1.2.19
+# Better Splice 1.2.20
+
+- A tela dos packs mostra mais samples, com uma capa menor e formas de onda maiores. As miniaturas continuam na busca geral de samples.
+- A busca por nome, a contagem e os filtros ficam juntos. Etiquetas extras ficam em Mais tags, e os filtros ativos podem ser removidos individualmente.
+- O carregamento do pack mostra uma barra de atividade e a contagem de samples disponíveis.
+- As linhas mostram durações em português, nomes sem extensão e o botão Baixar prévia MP3. A etiqueta percussão ganhou acento, preservando a pasta de downloads existente.
+
+## 1.2.19
 
 - O botão Arrastar MP3 permite levar prévias de samples da busca, dos packs e dos favoritos para outros programas no Windows.
 - O app prepara a prévia antes do arrasto, avisa se o arquivo ainda estiver carregando e limpa os arquivos temporários ao abrir.
