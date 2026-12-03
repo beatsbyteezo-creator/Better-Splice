@@ -1,4 +1,9 @@
-# Better Splice 1.2.18
+# Better Splice 1.2.19
+
+- O botão Arrastar MP3 permite levar prévias de samples da busca, dos packs e dos favoritos para outros programas no Windows.
+- O app prepara a prévia antes do arrasto, avisa se o arquivo ainda estiver carregando e limpa os arquivos temporários ao abrir.
+
+## 1.2.18
 
 - A tela Início ganhou atalhos por gênero e uma fileira de packs favoritos. A pasta de destino fica em Downloads.
 - O menu e os nomes dos selos têm mais contraste. As capas com prévia exibem o botão de play mesmo sem passar o mouse.

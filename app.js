@@ -207,7 +207,11 @@ function renderFavorites() {
       } catch (error) { notice(error.message); }
       finally { listen.disabled = false; }
     },'destination-button');
-    row.append(details,listen,favoriteButton('sample',sample));
+    row.append(details,listen);
+    if (window.betterSplice?.preparePreviewDrag) {
+      row.append(previewDragHandle(sample,() => api('favorite-sample?id=' + encodeURIComponent(sample.id))));
+    }
+    row.append(favoriteButton('sample',sample));
     list.append(row);
   }
   content.replaceChildren(item('h2','Packs'),packs.length ? grid : item('p','Nenhum pack salvo.','muted'),
@@ -1002,6 +1006,47 @@ for (const event of ['play','pause','ended']) {
     }
   });
 }
+function previewDragHandle(sample, reload) {
+  const handle = item('button','Arrastar MP3','destination-button sample-drag');
+  handle.type = 'button';
+  handle.draggable = true;
+  handle.title = 'Arraste a prévia MP3 para outro programa';
+  handle.setAttribute('aria-label','Arrastar prévia MP3 de ' + sample.name);
+  let timer;
+  let pending;
+  let dragged = false;
+  function prepare() {
+    clearTimeout(timer);
+    if (!pending) {
+      const bridge = window.betterSplice;
+      pending = bridge.preparePreviewDrag(sample.id).then(async ready => {
+        if (ready) return true;
+        await reload();
+        return bridge.preparePreviewDrag(sample.id);
+      }).catch(() => false).finally(() => { pending = undefined; });
+    }
+    return pending;
+  }
+  handle.addEventListener('pointerenter',() => { timer = setTimeout(prepare,250); });
+  handle.addEventListener('pointerleave',() => clearTimeout(timer));
+  handle.addEventListener('pointerdown',event => {
+    if (event.button !== 0) return;
+    dragged = false;
+    prepare();
+  });
+  handle.addEventListener('click',async event => {
+    if (dragged && event.detail > 0) return;
+    notice(await prepare() ? 'Prévia pronta. Arraste o botão para outro programa.' : 'Não foi possível preparar a prévia.');
+  });
+  handle.addEventListener('dragstart',async event => {
+    event.preventDefault();
+    dragged = true;
+    if (await window.betterSplice.startPreviewDrag(sample.id).catch(() => false)) return;
+    notice('Preparando a prévia. Tente arrastar novamente em instantes.');
+    if (!await prepare()) notice('Não foi possível preparar a prévia.');
+  });
+  return handle;
+}
 function fileRow(sample, pack, queue) {
   const row = item('article','','sample');
   const play = button('',() => playSample(sample,pack,queue),'sample-play');
@@ -1047,6 +1092,13 @@ function fileRow(sample, pack, queue) {
   row.append(play,cover(pack,'sample-cover'),waveWrap,title);
   const actions = item('div','','sample-actions');
   actions.append(favoriteButton('sample',sample));
+  if (sample.hasPreview && window.betterSplice?.preparePreviewDrag) {
+    actions.append(previewDragHandle(sample,async () => {
+      const response = await fetch('/api/' + itemRoute('preview',sample),{headers:{Range:'bytes=0-63'}});
+      await response.arrayBuffer();
+      if (!response.ok) throw new Error('Prévia indisponível.');
+    }));
+  }
   if (sample.hasPreview) actions.append(button('Baixar MP3',async event => {
     if (activeDownload) { notice('Aguarde o download atual ou cancele para baixar outro sample.'); return; }
     const control = event.currentTarget;

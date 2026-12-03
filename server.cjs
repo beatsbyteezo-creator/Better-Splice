@@ -2,11 +2,12 @@ const http = require('node:http');
 const { Readable } = require('node:stream');
 const { pipeline } = require('node:stream/promises');
 const fs = require('node:fs/promises');
+const { statSync } = require('node:fs');
 const path = require('node:path');
 const { homedir } = require('node:os');
 const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
-const { createCipheriv, createDecipheriv, randomBytes, randomUUID } = require('node:crypto');
+const { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } = require('node:crypto');
 
 const origin = 'https://splice.com';
 let local;
@@ -428,6 +429,54 @@ function safeName(value) {
   return !name || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(name) ? '_' + name : name;
 }
 
+function previewDragFiles(directory) {
+  const ready = new Map();
+  const pending = new Map();
+
+  function dragPreviewFile(id) {
+    if (typeof id !== 'string' || !id || id.length > 128) return;
+    const entry = ready.get(id);
+    if (entry && statSync(entry.file,{throwIfNoEntry:false})?.isFile()) {
+      return remember(ready,512,entry).file;
+    }
+    ready.delete(id);
+  }
+
+  async function prepareDragPreview(id) {
+    if (!directory || typeof id !== 'string' || !id || id.length > 128) return;
+    const existing = dragPreviewFile(id);
+    if (existing) return existing;
+    if (pending.has(id)) return pending.get(id);
+    const sample = findSample(id);
+    if (!sample?.preview) return;
+
+    const task = (async () => {
+      const subfolder = path.join(directory,createHash('sha256').update(id).digest('hex'));
+      const file = path.join(subfolder,safeName(path.parse(sample.name).name) + ' - preview.mp3');
+      const previous = await fs.stat(file).catch(error => {
+        if (error.code !== 'ENOENT') throw error;
+      });
+      if (!previous?.isFile()) {
+        const bytes = await getSamplePreview(sample);
+        await fs.mkdir(subfolder,{recursive:true});
+        const temporary = file + '.tmp';
+        try {
+          await fs.writeFile(temporary,bytes);
+          await fs.rename(temporary,file);
+        } finally {
+          await fs.rm(temporary,{force:true}).catch(() => {});
+        }
+      }
+      return remember(ready,512,{id,file}).file;
+    })();
+    pending.set(id,task);
+    try { return await task; }
+    finally { pending.delete(id); }
+  }
+
+  return { dragPreviewFile,prepareDragPreview };
+}
+
 async function body(req, limit) {
   const buffers = [];
   let size = 0;
@@ -641,16 +690,17 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-function startServer({catalogFetch,settingsPath} = {}) {
+function startServer({catalogFetch,settingsPath,dragDirectory} = {}) {
   signedInFetch = catalogFetch;
   preferences = settingsPath || preferences;
   collectionFile = path.join(path.dirname(preferences),path.basename(preferences,'.json') + '-library.json');
+  const dragFiles = previewDragFiles(dragDirectory);
   return new Promise((resolve, reject) => {
     server.once('error', reject);
     server.listen(0, '127.0.0.1', () => {
       server.removeListener('error', reject);
       local = 'http://127.0.0.1:' + server.address().port;
-      resolve({ url: local, refreshSpliceAccess, historyFile, folder, setFolder, close: () => server.close() });
+      resolve({ url: local, refreshSpliceAccess, historyFile, folder, setFolder, ...dragFiles, close: () => server.close() });
     });
   });
 }

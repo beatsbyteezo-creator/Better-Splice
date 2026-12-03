@@ -1,4 +1,4 @@
-const { app, BrowserWindow, dialog, shell, ipcMain, session, Tray, Menu } = require('electron');
+const { app, BrowserWindow, dialog, shell, ipcMain, session, Tray, Menu, nativeImage } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs/promises');
 const { startServer } = require('./server.cjs');
@@ -207,7 +207,14 @@ if (!app.requestSingleInstanceLock()) {
     app.setAppUserModelId('BetterSplice.Desktop');
     catalogSession = session.fromPartition(splicePartition);
     const settingsPath = app.isPackaged ? path.join(app.getPath('userData'),'settings.json') : undefined;
-    backend = await startServer({catalogFetch:catalogSession.fetch.bind(catalogSession),settingsPath});
+    let dragDirectory = path.join(app.getPath('userData'),'drag-previews');
+    try { await fs.rm(dragDirectory,{recursive:true,force:true}); }
+    catch (error) {
+      console.error('Limpeza de prévias temporárias:',error.message);
+      dragDirectory = undefined;
+    }
+    const dragIcon = nativeImage.createFromPath(path.join(__dirname,'assets','better-splice.png')).resize({width:32,height:32});
+    backend = await startServer({catalogFetch:catalogSession.fetch.bind(catalogSession),settingsPath,dragDirectory});
     window = new BrowserWindow({
       title: 'Better Splice',
       icon: appIcon,
@@ -265,6 +272,13 @@ if (!app.requestSingleInstanceLock()) {
         return window.isMaximized() || window.isFullScreen();
       }],
       ['reveal-download',async (event,id) => shell.showItemInFolder(await backend.historyFile(id))],
+      ['prepare-preview-drag',async (event,id) => Boolean(await backend.prepareDragPreview(id))],
+      ['start-preview-drag',(event,id) => {
+        const file = backend.dragPreviewFile(id);
+        if (!file || dragIcon.isEmpty()) return false;
+        event.sender.startDrag({file,icon:dragIcon});
+        return true;
+      }],
       ['open-download-folder',async () => {
         const directory = await backend.folder();
         await fs.mkdir(directory,{recursive:true});

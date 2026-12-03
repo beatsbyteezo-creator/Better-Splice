@@ -46,6 +46,8 @@ body.studio.player-active .app-layout { height:calc(100dvh - 30px - var(--player
 .pack-info > .library-favorite { margin-bottom:8px; }
 .sample-actions { display:flex; align-items:center; gap:6px; grid-column:6; grid-row:1; }
 .sample-actions .library-favorite { width:28px; height:28px; font-size:15px; }
+.sample-drag { cursor:grab; user-select:none; min-height:34px; font-size:12px; }
+.sample-drag:active { cursor:grabbing; }
 .sample-detail.downloaded-badge { color:var(--studio-accent); background:#8fe5d020; }
 @media (max-width:760px) {
   .sample-actions { grid-column:-2 / -1; }

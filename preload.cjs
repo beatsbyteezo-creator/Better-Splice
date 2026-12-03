@@ -8,6 +8,8 @@ contextBridge.exposeInMainWorld('betterSplice', {
   shouldShowWelcome: () => ipcRenderer.invoke('should-show-welcome'),
   dismissWelcome: () => ipcRenderer.invoke('dismiss-welcome'),
   revealDownload: id => ipcRenderer.invoke('reveal-download',id),
+  preparePreviewDrag: id => ipcRenderer.invoke('prepare-preview-drag',id),
+  startPreviewDrag: id => ipcRenderer.invoke('start-preview-drag',id),
   updateState: () => ipcRenderer.invoke('update-state'),
   startUpdate: () => ipcRenderer.invoke('start-update'),
   windowCommand: command => ipcRenderer.invoke('window-command',command),
