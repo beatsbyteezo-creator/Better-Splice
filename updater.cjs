@@ -72,7 +72,7 @@ function createUpdater(getWindow) {
     return checking;
   }
   const initial = setTimeout(() => check()?.catch(() => {}),2500);
-  const interval = setInterval(() => check()?.catch(() => {}),60 * 1000);
+  const interval = setInterval(() => check()?.catch(() => {}),10 * 60 * 1000);
   return {
     state:() => update,
     requirePending() {

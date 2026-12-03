@@ -6,7 +6,7 @@ const path = require('node:path');
 const { homedir } = require('node:os');
 const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
-const { randomUUID } = require('node:crypto');
+const { createCipheriv, createDecipheriv, randomBytes, randomUUID } = require('node:crypto');
 
 const origin = 'https://splice.com';
 let local;
@@ -15,7 +15,7 @@ let access = { packs:false, samples:false };
 const exec = promisify(execFile);
 let preferences = process.env.BETTER_SPLICE_SETTINGS || path.join(__dirname, 'settings.json');
 let collectionFile;
-let libraryWrites = Promise.resolve();
+const fileTasks = new Map();
 const defaultFolder = path.join(homedir(), 'Downloads', 'Better Splice');
 const collections = new Set(['hip-hop','house','pop','trap','rnb','techno','cinematic','ambient','synthwave']);
 const catalog = new Map();
@@ -23,6 +23,9 @@ const cache = new Map();
 const packIndexes = new Map();
 const packPages = new Map();
 const samples = new Map();
+const catalogLimit = 2000;
+const sampleLimit = 10000;
+const referenceKey = randomBytes(32);
 const previewCache = new Map();
 const samplePreviewPattern = /^\/audio_samples\/[a-f0-9]{64}(?:-scrambled)?\/[a-f0-9]{64}\.mp3$/i;
 const packPreviewPattern = /^https:\/\/s3-us-west-1\.amazonaws\.com\/spliceblob\.splice\.com\/sample_pack_demos\/[a-f0-9-]+\/demo\.mp3$/i;
@@ -31,6 +34,45 @@ const types = { '/': ['index.html','text/html'], '/app.js': ['app.js','text/java
 types['/update-ui.js'] = ['update-ui.js','text/javascript'];
 types['/assets/inter.woff2'] = ['assets/inter.woff2','font/woff2'];
 types['/assets/inter-tight.woff2'] = ['assets/inter-tight.woff2','font/woff2'];
+
+function remember(map, limit, record) {
+  map.delete(record.id);
+  map.set(record.id,record);
+  if (map.size > limit) map.delete(map.keys().next().value);
+  return record;
+}
+
+// Open views and playback queues can outlive the server's recent entries.
+function itemReference(type, record) {
+  const iv = randomBytes(12);
+  const cipher = createCipheriv('aes-256-gcm',referenceKey,iv);
+  cipher.setAAD(Buffer.from(type));
+  const encrypted = Buffer.concat([cipher.update(JSON.stringify(record),'utf8'),cipher.final()]);
+  return Buffer.concat([iv,cipher.getAuthTag(),encrypted]).toString('base64url');
+}
+
+function referencedItem(type, id, reference) {
+  if (typeof reference !== 'string') return;
+  try {
+    const bytes = Buffer.from(reference,'base64url');
+    const cipher = createDecipheriv('aes-256-gcm',referenceKey,bytes.subarray(0,12));
+    cipher.setAAD(Buffer.from(type));
+    cipher.setAuthTag(bytes.subarray(12,28));
+    const record = JSON.parse(Buffer.concat([cipher.update(bytes.subarray(28)),cipher.final()]).toString('utf8'));
+    if (record.id === id) return record;
+  } catch { /* Ignore invalid references. */ }
+}
+
+function findSample(id, reference) {
+  const sample = samples.get(id) || referencedItem('sample',id,reference);
+  if (sample) return remember(samples,sampleLimit,sample);
+}
+
+async function findPack(id, reference) {
+  const pack = catalog.get(id) || referencedItem('pack',id,reference) ||
+    (await readLibrary()).favorites.find(item => item.type === 'pack' && item.id === id)?.pack;
+  if (pack) return remember(catalog,catalogLimit,pack);
+}
 
 function searchResult(html, page, accepts) {
   let best;
@@ -106,7 +148,10 @@ function load(page, genre, term, sort, refresh) {
       if (!extended || page > 100) throw error;
       result = await read(false);
     }
-    for (const pack of result.packs) catalog.set(pack.id, pack);
+    result.packs = result.packs.map(pack => {
+      remember(catalog,catalogLimit,pack);
+      return { ...pack, reference:itemReference('pack',pack) };
+    });
     return result;
   })();
   if (cache.size >= 100) cache.delete(cache.keys().next().value);
@@ -201,8 +246,8 @@ function formatSamples(source,page,locator) {
     const record = { id: item.uuid, name: relative.at(-1), tags, category: classify(tags),
       duration: item.duration, bpm: item.bpm, key: item.key, tonality, kind:item.asset_category_slug,
       waveform, packName: parent?.name, image };
-    samples.set(record.id, { ...record, preview: publicPreview, locator });
-    return { ...record, hasPreview: Boolean(publicPreview) };
+    const sample = remember(samples,sampleLimit,{ ...record, preview:publicPreview, locator });
+    return { ...record, hasPreview:Boolean(publicPreview), reference:itemReference('sample',sample) };
   });
   return { files, page, total: source.response_metadata.records, pages: source.pagination_metadata.totalPages };
 }
@@ -257,9 +302,11 @@ async function searchSamples(term,page,sort,probe,filters = '') {
   return { ...data, facets, pages: expanded ? data.pages : 1, expanded, official:url };
 }
 
-function refreshSample({locator}) {
-  if (locator.pack) return loadFiles(locator.pack,locator.page);
-  return searchSamples(locator.term,locator.page,locator.sort,false,locator.filters);
+async function refreshSample({id,locator}) {
+  const result = locator.pack ? await loadFiles(locator.pack,locator.page) :
+    await searchSamples(locator.term,locator.page,locator.sort,false,locator.filters);
+  const match = result.files.find(file => file.id === id);
+  if (match) return findSample(id,match.reference);
 }
 
 function getSamplePreview(sample, retry = true) {
@@ -272,8 +319,7 @@ function getSamplePreview(sample, retry = true) {
     if (response.status === 403) {
       await response.body?.cancel();
       if (retry && sample.locator) {
-        await refreshSample(sample);
-        const updated = samples.get(sample.id);
+        const updated = await refreshSample(sample);
         if (updated?.preview && updated.preview !== key) return getSamplePreview(updated,false);
       }
       throw new Error('O link da prévia expirou. Atualize o pack ou a pesquisa.');
@@ -290,9 +336,46 @@ function getSamplePreview(sample, retry = true) {
   return download;
 }
 
-async function folder() {
-  try { return JSON.parse(await fs.readFile(preferences,'utf8')).folder || defaultFolder; }
-  catch (error) { if (error.code === 'ENOENT') return defaultFolder; throw error; }
+function withFile(file, operation) {
+  const task = (fileTasks.get(file) || Promise.resolve()).then(operation);
+  const settled = task.catch(() => {});
+  fileTasks.set(file,settled);
+  settled.then(() => { if (fileTasks.get(file) === settled) fileTasks.delete(file); });
+  return task;
+}
+
+async function writeJson(file, state) {
+  const temporary = file + '.' + randomUUID() + '.tmp';
+  try {
+    await fs.writeFile(temporary,JSON.stringify(state),{flag:'wx'});
+    await fs.rename(temporary,file);
+  } finally {
+    await fs.rm(temporary,{force:true}).catch(() => {});
+  }
+}
+
+async function readJson(file, defaults, valid) {
+  let contents;
+  try { contents = await fs.readFile(file,'utf8'); }
+  catch (error) { if (error.code === 'ENOENT') return defaults; throw error; }
+  let state;
+  try { state = JSON.parse(contents); }
+  catch (error) { if (!(error instanceof SyntaxError)) throw error; }
+  if (state && typeof state === 'object' && !Array.isArray(state) && valid(state)) return state;
+
+  const date = new Date().toISOString().replace(/:/g,'-');
+  await fs.copyFile(file,file + '.corrompido-' + date + '-' + randomUUID(),fs.constants.COPYFILE_EXCL);
+  await writeJson(file,defaults);
+  return defaults;
+}
+
+function readSettings(file) {
+  return readJson(file,{}, state => state.folder == null || typeof state.folder === 'string');
+}
+
+function folder() {
+  const file = preferences;
+  return withFile(file,async () => (await readSettings(file)).folder || defaultFolder);
 }
 
 async function setFolder(selected) {
@@ -301,41 +384,35 @@ async function setFolder(selected) {
   }
   const directory = path.resolve(selected);
   await fs.mkdir(directory,{recursive:true});
-  const temporary = preferences + '.' + randomUUID() + '.tmp';
-  try {
-    await fs.writeFile(temporary,JSON.stringify({folder:directory}));
-    await fs.rename(temporary,preferences);
-  } finally {
-    await fs.rm(temporary,{force:true}).catch(() => {});
-  }
+  const file = preferences;
+  await withFile(file,async () => {
+    await readSettings(file);
+    await writeJson(file,{folder:directory});
+  });
   return directory;
 }
 
-async function readLibrary() {
-  try {
-    const state = JSON.parse(await fs.readFile(collectionFile,'utf8'));
-    return { volume:state.volume ?? .35, favorites:state.favorites || [], history:state.history || [] };
-  } catch (error) {
-    if (error.code === 'ENOENT') return {volume:.35,favorites:[],history:[]};
-    throw error;
-  }
+async function readLibraryFile(file) {
+  const state = await readJson(file,{volume:.35,favorites:[],history:[]}, state =>
+    (state.volume == null || Number.isFinite(state.volume)) &&
+    (state.favorites == null || Array.isArray(state.favorites)) &&
+    (state.history == null || Array.isArray(state.history)));
+  return { volume:state.volume ?? .35, favorites:state.favorites || [], history:state.history || [] };
+}
+
+function readLibrary() {
+  const file = collectionFile;
+  return withFile(file,() => readLibraryFile(file));
 }
 
 function updateLibrary(edit) {
-  const task = libraryWrites.then(async () => {
-    const state = await readLibrary();
+  const file = collectionFile;
+  return withFile(file,async () => {
+    const state = await readLibraryFile(file);
     edit(state);
-    const temporary = collectionFile + '.' + randomUUID() + '.tmp';
-    try {
-      await fs.writeFile(temporary,JSON.stringify(state));
-      await fs.rename(temporary,collectionFile);
-    } finally {
-      await fs.rm(temporary,{force:true}).catch(() => {});
-    }
+    await writeJson(file,state);
     return state;
   });
-  libraryWrites = task.catch(() => {});
-  return task;
 }
 
 async function historyFile(id) {
@@ -392,9 +469,9 @@ const server = http.createServer(async (req, res) => {
         return;
       }
       if (url.pathname === '/api/favorite') {
-        const { type,id,selected } = JSON.parse(await body(req,1024));
+        const { type,id,selected,reference } = JSON.parse(await body(req,32768));
         if (!['pack','sample'].includes(type) || typeof id !== 'string' || typeof selected !== 'boolean') throw new Error('Favorito inválido.');
-        const source = (type === 'pack' ? catalog : samples).get(id);
+        const source = selected && (type === 'pack' ? await findPack(id,reference) : findSample(id,reference));
         if (selected && !source) throw new Error('Item indisponível para salvar.');
         const state = await updateLibrary(state => {
           state.favorites = state.favorites.filter(item => item.type !== type || item.id !== id);
@@ -414,7 +491,7 @@ const server = http.createServer(async (req, res) => {
         return;
       }
       if (url.pathname === '/api/save-preview') {
-        const sample = samples.get(url.searchParams.get('id'));
+        const sample = findSample(url.searchParams.get('id'),url.searchParams.get('reference'));
         const bytes = await getSamplePreview(sample);
         if (res.destroyed) return;
         const name = path.parse(sample.name).name + ' - preview.mp3';
@@ -433,14 +510,10 @@ const server = http.createServer(async (req, res) => {
       const id = url.searchParams.get('id');
       const favorite = (await readLibrary()).favorites.find(item => item.type === 'sample' && item.id === id);
       if (!favorite) { res.writeHead(404).end(); return; }
-      let sample = samples.get(id);
-      if (!sample) {
-        await refreshSample(favorite);
-        sample = samples.get(id);
-      }
+      const sample = findSample(id) || await refreshSample(favorite);
       if (!sample) throw new Error('O sample mudou de página no Splice. Procure pelo nome para encontrá-lo novamente.');
       const {preview,locator,...metadata} = sample;
-      json(res,{...metadata,hasPreview:Boolean(preview)});
+      json(res,{...metadata,hasPreview:Boolean(preview),reference:itemReference('sample',sample)});
       return;
     }
     if (url.pathname === '/api/packs') {
@@ -464,15 +537,14 @@ const server = http.createServer(async (req, res) => {
     }
     if (url.pathname === '/api/files') {
       const id = url.searchParams.get('id');
-      const pack = catalog.get(id) || (await readLibrary()).favorites.find(item => item.type === 'pack' && item.id === id)?.pack;
+      const pack = await findPack(id,url.searchParams.get('reference'));
       const page = Number(url.searchParams.get('page') || 1);
       if (!pack || !Number.isSafeInteger(page) || page < 1 || page > 1000) { res.writeHead(404).end(); return; }
-      catalog.set(id,pack);
       json(res,await (url.searchParams.get('scope') === 'pack' ? indexPack(pack) : readPackPage(pack,page)));
       return;
     }
     if (url.pathname === '/api/wave') {
-      const sample = samples.get(url.searchParams.get('id'));
+      const sample = findSample(url.searchParams.get('id'),url.searchParams.get('reference'));
       if (!sample?.waveform) { res.writeHead(404).end(); return; }
       const waveform = await fetch(sample.waveform,{redirect:'error',signal:AbortSignal.timeout(8000)});
       if (!waveform.ok) { res.writeHead(404).end(); return; }
@@ -491,7 +563,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (url.pathname === '/api/pack-preview') {
       const id = url.searchParams.get('id');
-      const pack = catalog.get(id) || (await readLibrary()).favorites.find(item => item.type === 'pack' && item.id === id)?.pack;
+      const pack = await findPack(id,url.searchParams.get('reference'));
       if (!packPreviewPattern.test(pack?.preview)) { res.writeHead(404).end(); return; }
       const abort = new AbortController();
       res.once('close',() => abort.abort());
@@ -539,7 +611,7 @@ const server = http.createServer(async (req, res) => {
       return;
     }
     if (url.pathname === '/api/preview') {
-      const sample = samples.get(url.searchParams.get('id'));
+      const sample = findSample(url.searchParams.get('id'),url.searchParams.get('reference'));
       const bytes = await getSamplePreview(sample);
       const headers = {'Content-Type':'audio/mpeg','Cache-Control':'no-store','Accept-Ranges':'bytes'};
       const range = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range || '');

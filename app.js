@@ -158,12 +158,17 @@ function updateFavorite(control) {
   control.title = saved ? 'Remover dos favoritos' : 'Adicionar aos favoritos';
   control.setAttribute('aria-label',control.title + ' · ' + control.dataset.name);
 }
+function itemRoute(route,{id,reference}) {
+  const query = new URLSearchParams({id});
+  if (reference) query.set('reference',reference);
+  return route + '?' + query;
+}
 function favoriteButton(type,record) {
   const control = button('',async () => {
     control.disabled = true;
     try {
       const state = await api('favorite',{method:'POST',headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({type,id:record.id,selected:control.getAttribute('aria-pressed') !== 'true'})});
+        body:JSON.stringify({type,id:record.id,reference:record.reference,selected:control.getAttribute('aria-pressed') !== 'true'})});
       applyLibrary(state);
       if (activeView === 'favorites-view') renderFavorites();
     } catch (error) { notice(error.message); }
@@ -585,7 +590,7 @@ const visibleWaves = new IntersectionObserver(entries => {
     if (!entry.isIntersecting) continue;
     const canvas = entry.target;
     visibleWaves.unobserve(canvas);
-    loadWave(canvas.dataset.id).then(values => {
+    loadWave(canvas.sample).then(values => {
       canvas.waveValues = values;
       if (canvas.dataset.id === playingSample?.id) paintPlayerWave();
       else drawWave(canvas,canvas.previewWaveValues || values,0);
@@ -594,9 +599,10 @@ const visibleWaves = new IntersectionObserver(entries => {
     });
   }
 });
-function loadWave(id) {
+function loadWave(sample) {
+  const {id} = sample;
   if (waveSeries.has(id)) return waveSeries.get(id);
-  const pending = api('wave?id=' + encodeURIComponent(id));
+  const pending = api(itemRoute('wave',sample));
   if (waveSeries.size >= 160) waveSeries.delete(waveSeries.keys().next().value);
   waveSeries.set(id,pending);
   pending.catch(() => { if (waveSeries.get(id) === pending) waveSeries.delete(id); });
@@ -745,9 +751,9 @@ function attemptPlay() {
   });
 }
 function playSample(sample, pack, queue) {
-  const url = new URL('/api/preview?id=' + encodeURIComponent(sample.id),location.href).href;
-  if (audio.src === url && !audio.paused) { audio.pause(); return; }
-  const samePreview = !sample.packPreview && audio.src === url && playingSample?.id === sample.id;
+  const samePreview = !sample.packPreview && !playingSample?.packPreview && playingSample?.id === sample.id && Boolean(audio.src);
+  if (samePreview && !audio.paused) { audio.pause(); return; }
+  const url = samePreview ? audio.src : new URL('/api/' + itemRoute('preview',sample),location.href).href;
   resetPackAudio();
   if (queue) playerSamples = queue;
   playerPack = pack;
@@ -774,7 +780,7 @@ function playSample(sample, pack, queue) {
   if (sample.packPreview) loadPackAudio(sample);
   else {
     attemptPlay();
-    if (!peaks.length && sample.waveform) loadWave(sample.id).then(values => {
+    if (!peaks.length && sample.waveform) loadWave(sample).then(values => {
       if (playingSample === sample && audio.src === url && !peaks.length) {
         catalogPeaks = values;
         paintPlayerWave();
@@ -811,7 +817,7 @@ async function loadPackAudio(sample) {
   subtitle.textContent = 'Carregando prévia do pack…';
   dock.classList.add('is-buffering');
   try {
-    const response = await fetch('/api/pack-preview?id=' + encodeURIComponent(sample.id),{signal:request.signal});
+    const response = await fetch('/api/' + itemRoute('pack-preview',sample),{signal:request.signal});
     if (!response.ok) throw new Error('Prévia do pack indisponível.');
     const size = Number(response.headers.get('content-length'));
     const reader = response.body.getReader();
@@ -864,7 +870,7 @@ function playPackPreview(pack) {
   audio.pause();
   audio.removeAttribute('src');
   audio.load();
-  const preview = {id:pack.id,name:pack.name,packPreview:true};
+  const preview = {id:pack.id,name:pack.name,reference:pack.reference,packPreview:true};
   playSample(preview,pack,[preview]);
 }
 window.betterSplice?.onWindowAudioPause(() => {
@@ -971,7 +977,7 @@ function fileRow(sample, pack, queue) {
     const warm = () => {
       clearTimeout(previewWarmTimer);
       previewWarmTimer = setTimeout(() => {
-        fetch('/api/preview?id=' + encodeURIComponent(sample.id),{headers:{Range:'bytes=0-63'}})
+        fetch('/api/' + itemRoute('preview',sample),{headers:{Range:'bytes=0-63'}})
           .then(response => response.arrayBuffer()).catch(() => {});
       }, 220);
     };
@@ -984,6 +990,7 @@ function fileRow(sample, pack, queue) {
   wave.width = 288;
   wave.height = 40;
   wave.dataset.id = sample.id;
+  wave.sample = sample;
   wave.setAttribute('aria-label','Forma de onda de ' + sample.name);
   const waveWrap = item('div','','sample-waveform-wrap');
   if (sample.waveform || sample.hasPreview) waveWrap.append(wave);
@@ -1013,7 +1020,7 @@ function fileRow(sample, pack, queue) {
     control.textContent = 'Baixando…';
     downloadStatus('Baixando ' + sample.name + '…',pack.image,'downloading');
     try {
-      const saved = await api('save-preview?id=' + encodeURIComponent(sample.id),{method:'POST',signal:job.signal});
+      const saved = await api(itemRoute('save-preview',sample),{method:'POST',signal:job.signal});
       if (saved.entry) applyLibrary({...library,history:[saved.entry,...library.history]});
       if (activeView === 'preferences') renderHistory();
       downloadStatus('MP3 salvo em ' + saved.file,pack.image,'saved');
@@ -1158,7 +1165,7 @@ async function openPack(pack) {
   const list = item('div','','sample-list');
   details.replaceChildren(navigation,head);
   try {
-    const route = 'files?' + new URLSearchParams({id:pack.id});
+    const route = itemRoute('files',pack);
     let data = await api(route);
     if (id !== request) return;
     bar.remove();

@@ -1,4 +1,10 @@
-# Better Splice 1.2.16
+# Better Splice 1.2.17
+
+- Limita a memória usada pelo catálogo e pelos samples durante sessões longas, mantendo o acesso a packs, favoritos e prévias.
+- Preserva uma cópia das configurações ou da biblioteca se o arquivo estiver corrompido e restaura os valores padrão.
+- Verifica atualizações a cada 10 minutos e mantém a checagem na abertura.
+
+## 1.2.16
 
 - Ao dar play, a forma de onda do catálogo permanece visível enquanto a versão sincronizada é preparada. Se o desenho ainda estiver indisponível, a interface mostra um indicador de carregamento.
 
