@@ -36,11 +36,15 @@
   <div class="sidebar-version" id="installed-version"></div>
 </aside>
 <main class="shell">
-  <header class="topbar"><div class="topbar-destination"><div><span class="destination-label">PASTA DAS SAMPLES</span><span class="destination-path" id="sample-folder"></span></div><button id="top-settings" class="destination-button">Alterar pasta</button></div></header>
   <div id="notice" role="status"></div>
   <section id="library" class="catalog-section">
-    <header class="catalog-heading studio-heading"><div><h1>Explorar</h1><p>Encontre samples e packs do Splice.</p></div><button id="refresh-library" class="destination-button" type="button">↻ Atualizar</button></header>
+    <header class="catalog-heading studio-heading"><div><h1 id="catalog-title">Início</h1><p>Encontre samples e packs do Splice.</p></div><button id="refresh-library" class="destination-button" type="button">↻ Atualizar</button></header>
     <form id="search-form"><label class="catalog-search"><span aria-hidden="true">⌕</span><input id="filter" type="search" aria-label="Pesquisar no Splice" placeholder="Buscar vocal, 808, Oliver…" maxlength="120"></label><button class="destination-button">Buscar</button></form>
+    <div id="home-genres" role="group" aria-label="Atalhos por gênero"></div>
+    <section id="favorite-shelf" class="recent-shelf studio-shelf" hidden>
+      <div class="shelf-heading"><h2>Seus favoritos</h2><div class="studio-shelf-controls"><button data-shelf="favorite-list" data-step="-1" type="button" aria-label="Favoritos anteriores">‹</button><button data-shelf="favorite-list" data-step="1" type="button" aria-label="Próximos favoritos">›</button><button id="view-all-favorites" class="destination-button" type="button">Ver todos</button></div></div>
+      <div id="favorite-list" class="recent-list"></div>
+    </section>
     <section id="featured" class="recent-shelf studio-shelf" hidden><div class="shelf-heading"><div><h2>Em destaque</h2><p>Packs populares no catálogo.</p></div><div class="studio-shelf-controls"><button data-shelf="shelf" data-step="-1" type="button" aria-label="Destaques anteriores">‹</button><button data-shelf="shelf" data-step="1" type="button" aria-label="Próximos destaques">›</button></div></div><div id="shelf" class="recent-list"></div></section>
     <section id="new-shelf" class="recent-shelf studio-shelf" hidden><div class="shelf-heading"><div><h2>Últimos lançamentos</h2><p>Packs ordenados por lançamento no Splice.</p></div><div class="studio-shelf-controls"><button data-shelf="new-list" data-step="-1" type="button" aria-label="Lançamentos anteriores">‹</button><button data-shelf="new-list" data-step="1" type="button" aria-label="Próximos lançamentos">›</button></div></div><div id="new-list" class="recent-list"></div></section>
     <div class="results-heading"><h2 id="results-title">Catálogo de packs</h2><label>Ordenar <select id="sort"><option value="">Padrão do Splice</option><option value="recency">Mais recentes</option></select></label></div>
@@ -84,11 +88,6 @@
     <audio id="bottom-player-audio" preload="none"></audio>
   </aside>
     <div id="download-status" class="download-status hidden" role="status" aria-live="polite" aria-atomic="true"><span class="download-status-icon" aria-hidden="true"><img id="download-artwork" class="hidden" alt=""></span><span id="download-message"></span><div id="download-progress-bar" class="download-progress-bar sweep-line hidden" aria-label="Download em andamento"></div><button id="cancel-preview" class="cancel-download hidden" type="button">Cancelar</button><button id="dismiss-download-status" class="dismiss-download-status" type="button" aria-label="Fechar aviso">×</button></div>
-<div id="startup-loader" role="status" aria-label="Carregando o Better Splice">
-  <img class="app-mark" src="/assets/better-splice.png" alt="">
-  <strong>Better Splice</strong>
-  <span class="sweep-line" aria-hidden="true"></span>
-</div>
 <dialog id="welcome" aria-labelledby="welcome-title">
   <img class="app-mark" src="/assets/better-splice.png" alt="">
   <h1 id="welcome-title">Bem-vindo ao Better Splice</h1>

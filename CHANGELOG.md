@@ -1,4 +1,10 @@
-# Better Splice 1.2.17
+# Better Splice 1.2.18
+
+- A tela Início ganhou atalhos por gênero e uma fileira de packs favoritos. A pasta de destino fica em Downloads.
+- O menu e os nomes dos selos têm mais contraste. As capas com prévia exibem o botão de play mesmo sem passar o mouse.
+- Os botões de busca e atualização estão maiores, e o catálogo exibe espaços reservados para as capas durante o carregamento.
+
+## 1.2.17
 
 - Limita a memória usada pelo catálogo e pelos samples durante sessões longas, mantendo o acesso a packs, favoritos e prévias.
 - Preserva uma cópia das configurações ou da biblioteca se o arquivo estiver corrompido e restaura os valores padrão.

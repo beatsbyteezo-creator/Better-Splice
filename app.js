@@ -138,6 +138,9 @@ function show(name, active) {
   activeSidebar = active;
   for (const id of ['library','details','preferences','favorites-view']) $('#' + id).hidden = id !== name;
   for (const id of ['home','browse','new-releases','settings','favorites']) $('#' + id).classList.toggle('is-active', id === active);
+  if (name === 'library') $('#catalog-title').textContent = $('#' + active).lastChild.textContent;
+  $('#home-genres').hidden = active !== 'home';
+  $('#favorite-shelf').hidden = active !== 'home' || !library.favorites.length;
   document.body.classList.toggle('pack-view-active',name === 'details');
   notice();
   $('.shell').scrollTop = 0;
@@ -146,6 +149,10 @@ function show(name, active) {
 function applyLibrary(state) {
   library = state;
   downloadedSamples = new Set(state.history.map(entry => entry.sampleId));
+  const favoritePacks = state.favorites.filter(entry => entry.type === 'pack').map(entry => entry.pack);
+  fillShelf('favorite-list',favoritePacks.slice(0,14));
+  $('#favorite-list').hidden = !favoritePacks.length;
+  $('#favorite-shelf').hidden = activeSidebar !== 'home' || !state.favorites.length;
   for (const control of document.querySelectorAll('.library-favorite')) updateFavorite(control);
   for (const badge of document.querySelectorAll('.downloaded-badge')) {
     badge.hidden = !downloadedSamples.has(badge.dataset.sample);
@@ -257,13 +264,21 @@ function card(pack) {
   result.append(shell,favoriteButton('pack',pack),details,item('div',pack.maker,'catalog-card-footer'));
   return result;
 }
+function showPackPlaceholders(container) {
+  container.replaceChildren(...Array.from({length:7},() => {
+    const placeholder = item('div','','catalog-placeholder');
+    placeholder.setAttribute('aria-hidden','true');
+    placeholder.append(item('div','','catalog-skeleton-cover'),item('span'),item('span'));
+    return placeholder;
+  }));
+}
 function render(refresh) {
   const entries = current.packs;
   $('#grid').replaceChildren(...entries.map(card));
-  const featured = current.page === 1 && !$('#genre').value && !searchTerm && !$('#sort').value;
+  const featured = activeSidebar === 'home' && current.page === 1 && !$('#genre').value && !searchTerm && !$('#sort').value;
   $('#featured').hidden = !featured;
   fillShelf('shelf',featured ? entries.slice(0,14) : []);
-  if (featured) loadRecentShelf(refresh);
+  if (featured && entries.length) loadRecentShelf(refresh);
   else $('#new-shelf').hidden = true;
   renderCatalogStatus();
 }
@@ -275,13 +290,21 @@ async function loadRecentShelf(refresh = false) {
   const navigation = request;
   const attempt = ++shelvesRequest;
   lastRecentCheck = Date.now();
+  const shelf = $('#new-list');
+  if (!shelf.querySelector('.catalog-card')) {
+    showPackPlaceholders(shelf);
+    $('#new-shelf').hidden = false;
+  }
   try {
     const result = await api('packs?' + new URLSearchParams({page:1,sort:'recency',refresh:Number(refresh)}));
     if (navigation !== request || attempt !== shelvesRequest) return;
     fillShelf('new-list',result.packs.slice(0,14));
     $('#new-shelf').hidden = !result.packs.length;
   } catch {
-    if (navigation === request && !$('#new-list').children.length) $('#new-shelf').hidden = true;
+    if (navigation === request && attempt === shelvesRequest && !shelf.querySelector('.catalog-card')) {
+      shelf.replaceChildren();
+      $('#new-shelf').hidden = true;
+    }
   }
 }
 async function refreshRecentCatalog() {
@@ -290,6 +313,7 @@ async function refreshRecentCatalog() {
       $('#status').getAttribute('aria-busy') === 'true') return;
   const sort = $('#sort').value;
   const recent = sort === 'recency';
+  if (!recent && activeSidebar !== 'home') return;
   const key = JSON.stringify(['','',sort]);
   if ((sort && !recent) || (catalogKey === key && current.page !== 1)) return;
   const navigation = request;
@@ -347,8 +371,13 @@ async function openPage(page, refresh = false) {
   const sort = $('#sort').value;
   const key = JSON.stringify([searchTerm,genre,sort]);
   const sameCatalog = catalogKey === key && Boolean(current);
+  const homeOverview = activeSidebar === 'home' && !searchTerm && !sort && !genre && page === 1;
+  for (const control of $('#home-genres').children) {
+    control.setAttribute('aria-pressed',String(control.dataset.genre === genre));
+  }
   $('#grid').hidden = false;
-  if (!sameCatalog) $('#grid').replaceChildren();
+  const showPlaceholders = !sameCatalog || current.page !== page;
+  if (showPlaceholders) showPackPlaceholders($('#grid'));
   const results = $('#search-results');
   for (const wave of results.querySelectorAll('canvas')) visibleWaves.unobserve(wave);
   results.replaceChildren();
@@ -356,9 +385,12 @@ async function openPage(page, refresh = false) {
   $('#controls').hidden = false;
   $('#catalog-pagination').hidden = !sameCatalog || current.pages <= 1;
   $('#results-title').textContent = searchTerm ? 'Resultados de packs' : sort === 'recency' ? 'Packs recentes' : 'Catálogo de packs';
-  if (searchTerm || sort || genre || page > 1) {
+  if (!homeOverview) {
     $('#new-shelf').hidden = true;
     $('#featured').hidden = true;
+  } else if (showPlaceholders) {
+    showPackPlaceholders($('#shelf'));
+    $('#featured').hidden = false;
   }
   loading($('#status'),'Carregando página ' + page + '…');
   $('#library').classList.add('page-loading');
@@ -374,7 +406,13 @@ async function openPage(page, refresh = false) {
     if (!data.packs.length) $('#grid').replaceChildren(item('p','Nenhum pack encontrado para esta busca.','muted'));
     $('.shell').scrollTop = 0;
   } catch (error) {
-    if (id === request) showError(error.message,() => openPage(page,true));
+    if (id === request) {
+      if (showPlaceholders) {
+        $('#grid').replaceChildren();
+        $('#featured').hidden = true;
+      }
+      showError(error.message,() => openPage(page,true));
+    }
   } finally {
     if (id === request) finishLoading($('#status'));
   }
@@ -1271,16 +1309,14 @@ async function openPack(pack) {
 }
 function updateFolder(path) {
   $('#folder').textContent = path;
-  $('#sample-folder').textContent = path;
-  $('#sample-folder').title = path;
+  $('#folder').title = path;
 }
 function settings() {
   show('preferences','settings');
   renderHistory();
 }
 async function chooseFolder() {
-  const buttons = [$('#top-settings'),$('#choose-folder')];
-  for (const button of buttons) button.disabled = true;
+  $('#choose-folder').disabled = true;
   try {
     const path = await window.betterSplice.chooseDownloadFolder();
     if (path) {
@@ -1288,9 +1324,9 @@ async function chooseFolder() {
       notice('Pasta de downloads atualizada.');
     }
   } catch (error) { notice(error.message.replace(/^.*?Error: /,'')); }
-  finally { for (const button of buttons) button.disabled = false; }
+  finally { $('#choose-folder').disabled = false; }
 }
-$('#choose-folder').onclick = $('#top-settings').onclick = chooseFolder;
+$('#choose-folder').onclick = chooseFolder;
 $('#open-folder').onclick = async () => {
   try { await window.betterSplice.openDownloadFolder(); }
   catch (error) { notice(error.message.replace(/^.*?Error: /,'')); }
@@ -1385,6 +1421,17 @@ welcome.addEventListener('cancel',event => {
   finishWelcome().catch(error => notice(error.message));
 });
 $('#genre').onchange = () => openPage(1);
+for (const option of $('#genre').options) {
+  const shortcut = button(option.value ? option.textContent : 'Todos',() => {
+    $('#filter').value = searchTerm = '';
+    $('#sort').value = '';
+    $('#genre').value = option.value;
+    runSearch();
+  },'destination-button');
+  shortcut.dataset.genre = option.value;
+  $('#home-genres').append(shortcut);
+}
+$('#view-all-favorites').onclick = () => $('#favorites').click();
 $('#sort').onchange = () => runSearch();
 $('#refresh-library').onclick = () => {
   const key = JSON.stringify([searchTerm,$('#genre').value,$('#sort').value]);
@@ -1405,7 +1452,7 @@ function fillShelf(id,packs) {
   requestAnimationFrame(() => updateShelfControls(shelf));
 }
 const shelfObserver = new ResizeObserver(entries => entries.forEach(entry => updateShelfControls(entry.target)));
-for (const shelf of document.querySelectorAll('#shelf,#new-list')) {
+for (const shelf of document.querySelectorAll('#shelf,#new-list,#favorite-list')) {
   shelfObserver.observe(shelf);
   for (const event of ['scrollend','wheel','pointerdown']) shelf.addEventListener(event,() => shelfPositions.delete(shelf));
 }
@@ -1441,7 +1488,7 @@ for (const mode of ['samples','packs']) $('#search-' + mode).onclick = () => {
   runSearch();
 };
 api('settings').then(data => {
-  if (!$('#sample-folder').textContent) updateFolder(data.folder);
+  if (!$('#folder').textContent) updateFolder(data.folder);
 }).catch(error => notice(error.message));
 api('library').then(state => {
   applyLibrary(state);
@@ -1452,12 +1499,7 @@ api('library').then(state => {
   if (activeView === 'favorites-view') renderFavorites();
   if (activeView === 'preferences') renderHistory();
 }).catch(error => notice(error.message));
-openPage(1).finally(() => {
-  const loader = $('#startup-loader');
-  loader.classList.add('is-leaving');
-  loader.setAttribute('aria-hidden','true');
-  setTimeout(() => loader.remove(),240);
-});
+openPage(1);
 setInterval(refreshRecentCatalog,5000);
 window.addEventListener('focus',refreshRecentCatalog);
 document.addEventListener('visibilitychange',refreshRecentCatalog);
