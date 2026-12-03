@@ -3,6 +3,8 @@
   if (!ui) return;
   const byId = id => document.getElementById(id);
   const card = byId('update-card');
+  const start = byId('update-start');
+  let statusEvents = 0;
   function noteText(notes) {
     const raw = Array.isArray(notes) ? notes.map(entry => entry.note || '').join('\n') : String(notes || '');
     const document = new DOMParser().parseFromString(raw.replace(/<\/(?:p|li|h[1-6])>/gi,'\n$&'),'text/html');
@@ -12,7 +14,8 @@
     if (!state) return;
     byId('installed-version').textContent = 'v' + state.currentVersion;
     const {status,version} = state;
-    const busy = status === 'downloading' || status === 'installing';
+    const showMeter = status === 'downloading' || status === 'installing';
+    const busy = showMeter || status === 'preparing';
     const visible = Boolean(version) && (busy || status === 'error' || status === 'available');
     const required = state.required !== false;
     if (!visible) {
@@ -23,7 +26,10 @@
     if (card.open && card.dataset.presentation !== presentation) card.close();
     card.dataset.presentation = presentation;
     if (!card.open) {
-      if (required) card.showModal();
+      if (required) {
+        if (byId('welcome')?.open) byId('welcome').close();
+        card.showModal();
+      }
       else card.show();
     }
     byId('update-title').textContent = required ? 'Atualização obrigatória' : 'Atualização disponível';
@@ -33,16 +39,37 @@
     byId('update-notes').textContent = noteText(state.notes) || 'Uma nova versão do Better Splice está disponível.';
     byId('update-progress').hidden = !busy && status !== 'error';
     byId('update-phase').textContent = status === 'installing' ? 'Instalando e reiniciando o app…'
+      : status === 'preparing' ? 'Preparando atualização…'
       : status === 'error' ? state.message : 'Baixando atualização…';
     const percent = Math.floor(state.percent || 0);
-    byId('update-percent').textContent = busy ? percent + '%' : '';
-    byId('update-meter').hidden = !busy;
+    byId('update-percent').textContent = showMeter ? percent + '%' : '';
+    byId('update-meter').hidden = !showMeter;
     byId('update-meter').value = percent;
-    byId('update-start').hidden = busy;
-    byId('update-start').textContent = status === 'error' ? 'Tentar novamente' : 'Atualizar agora';
+    start.hidden = busy;
+    start.disabled = busy;
+    start.textContent = status === 'error' ? 'Tentar novamente' : 'Atualizar agora';
   }
   card.addEventListener('cancel',event => event.preventDefault());
-  byId('update-start').onclick = () => ui.startUpdate().then(render).catch(console.error);
-  ui.onUpdateStatus(render);
-  ui.updateState().then(render).catch(console.error);
+  start.onclick = async () => {
+    start.disabled = true;
+    const seen = statusEvents;
+    try {
+      const state = await ui.startUpdate();
+      if (seen === statusEvents) render(state);
+    } catch (error) {
+      console.error(error);
+      if (seen !== statusEvents) return;
+      byId('update-progress').hidden = false;
+      byId('update-phase').textContent = 'Não foi possível iniciar a atualização. Tente novamente.';
+      start.disabled = false;
+    }
+  };
+  ui.onUpdateStatus(state => {
+    statusEvents++;
+    render(state);
+  });
+  const seen = statusEvents;
+  ui.updateState().then(state => {
+    if (seen === statusEvents) render(state);
+  }).catch(console.error);
 })();

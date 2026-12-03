@@ -30,7 +30,8 @@ function createUpdater(getWindow) {
     verified = true;
     const window = getWindow();
     const required = Boolean(update.required || initialCheck || (window && !window.isVisible() && !window.isMinimized()));
-    report({status:'available',required,version:info.version,notes:info.releaseNotes || '',percent:0});
+    const status = update.status === 'preparing' ? 'preparing' : 'available';
+    report({status,required,version:info.version,notes:info.releaseNotes || '',percent:0,message:''});
     try {
       fs.writeFileSync(pendingPath,JSON.stringify({
         currentVersion:update.currentVersion,version:update.version,notes:update.notes
@@ -39,7 +40,7 @@ function createUpdater(getWindow) {
   });
   autoUpdater.on('update-not-available',() => {
     verified = false;
-    if (update.status !== 'available' && update.status !== 'error') return;
+    if (!['available','preparing','error'].includes(update.status)) return;
     report({status:'idle',required:false,version:null,notes:'',percent:0});
     try { fs.rmSync(pendingPath,{force:true}); }
     catch (error) { console.error('Atualização pendente:',error.message); }
@@ -57,7 +58,7 @@ function createUpdater(getWindow) {
   });
   autoUpdater.on('error',error => {
     console.error('Better Splice updater:',error.message);
-    if (update.status === 'downloading' || update.status === 'installing') {
+    if (update.status === 'installing') {
       report({status:'error',message:'A atualização não foi concluída. Tente novamente.'});
     }
   });
@@ -80,9 +81,11 @@ function createUpdater(getWindow) {
     },
     start() {
       if (!['available','error'].includes(update.status)) return update;
+      report({status:'preparing',percent:0,message:''});
       Promise.resolve().then(async () => {
-        if (!verified) await check();
-        if (!['available','error'].includes(update.status)) return;
+        await (checking || (!verified && check()));
+        if (update.status !== 'preparing') return;
+        if (!verified) throw new Error('Nenhuma atualização verificada.');
         report({status:'downloading',percent:0,message:''});
         await autoUpdater.downloadUpdate();
       }).catch(error => {

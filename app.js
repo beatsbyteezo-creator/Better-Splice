@@ -1371,8 +1371,8 @@ async function openPack(pack) {
     }
     async function loadFilters() {
       if (data.pages > 1) {
-        const indicator = item('progress');
-        indicator.setAttribute('aria-label','Carregando o restante do pack');
+        const indicator = item('span','','sweep-line pack-filter-indicator');
+        indicator.setAttribute('aria-hidden','true');
         progress.hidden = false;
         progress.replaceChildren(indicator,item('span',number.format(data.files.length) + ' de ' +
           number.format(data.total) + ' samples disponíveis · Carregando o restante do pack…'));
@@ -1616,6 +1616,8 @@ if (window.betterSplice) {
   Promise.all([window.betterSplice.shouldShowWelcome(),window.betterSplice.refreshSpliceAccess()])
     .then(async ([firstStart,access]) => {
       await applySpliceAccess(access,false);
-      if (firstStart && !access?.packs && !access?.samples && !access?.avatar) welcome.showModal();
+      if (firstStart && !access?.packs && !access?.samples && !access?.avatar && !$('#update-card').matches(':modal')) {
+        welcome.showModal();
+      }
     }).catch(() => {});
 }

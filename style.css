@@ -305,7 +305,10 @@ body.studio .pack-description { display:-webkit-box; -webkit-box-orient:vertical
 .studio #details .sample-search input::placeholder { color:var(--studio-muted); opacity:1; }
 .studio #details .sample-filter-status { color:var(--studio-muted); white-space:nowrap; }
 .studio #details .pack-filter-progress { display:flex; align-items:center; gap:10px; color:var(--studio-muted); padding-block:4px; }
-.studio #details .pack-filter-progress progress { width:78px; height:7px; accent-color:var(--studio-accent); }
+.pack-filter-indicator { flex:0 1 150px; min-width:44px; }
+.pack-filter-indicator::after { width:34%; animation-duration:1.6s; animation-timing-function:linear; }
+.studio[data-theme="light"] .pack-filter-indicator { background:#7656ad36; }
+.studio[data-theme="light"] .pack-filter-indicator::after { background:linear-gradient(90deg,transparent,#7656ad,transparent); }
 .studio #details .sample { grid-template-columns:38px minmax(155px,27%) minmax(0,1fr) auto; min-height:58px; padding-block:5px; gap:10px; }
 .studio #details .sample-content { grid-area:1 / 2; }
 .studio #details .sample-waveform-wrap { grid-area:1 / 3; min-width:0; height:38px; }
