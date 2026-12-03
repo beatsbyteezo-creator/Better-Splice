@@ -1,4 +1,10 @@
-# Better Splice 1.2.22
+# Better Splice 1.3.0
+
+- Ao sair de um pack, o app interrompe a busca por novas páginas que não estão mais em uso.
+- A troca de página é preservada quando os filtros do pack terminam de carregar durante a navegação.
+- O histórico de downloads continua abrindo se um registro tiver data inválida. Os arquivos e registros existentes são preservados.
+
+## 1.2.22
 
 - A atualização obrigatória começa a ser preparada no primeiro clique. A tela indica a preparação e acompanha o download sem voltar a exibir um estado anterior.
 - O carregamento de samples do pack usa uma linha fina com brilho suave e mantém a contagem ao lado.

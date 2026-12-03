@@ -206,29 +206,47 @@ function readPackPage(pack,page,indexing = false) {
   return entry.task;
 }
 
-function indexPack(pack) {
-  const cached = packIndexes.get(pack.id);
-  if (cached && (!cached.expires || cached.expires > Date.now())) return cached.task;
-  const entry = { task: (async () => {
+function indexPack(pack,res) {
+  let entry = packIndexes.get(pack.id);
+  if (entry?.expires > Date.now()) return entry.task;
+  if (!entry || entry.expires) {
+    entry = beginPackIndex(pack);
+  }
+  entry.readers++;
+  res.once('close',() => {
+    if (--entry.readers !== 0 || entry.expires) return;
+    entry.cancelled = true;
+    if (packIndexes.get(pack.id) === entry) packIndexes.delete(pack.id);
+  });
+  return entry.task;
+}
+
+function beginPackIndex(pack) {
+  const entry = {readers:0,cancelled:false};
+  entry.task = (async () => {
     const first = await readPackPage(pack,1,true);
     const pages = [first];
     for (let page = 2; page <= first.pages; page += 2) {
+      // A page already in flight can still be shared with manual pagination.
+      if (entry.cancelled) return;
       const batch = Array.from({length:Math.min(2,first.pages - page + 1)},(_,offset) => readPackPage(pack,page + offset,true));
       pages.push(...await Promise.all(batch));
     }
+    if (entry.cancelled) return;
     const files = new Map(pages.flatMap(({files}) => files.map(sample => [sample.id,sample])));
     return { files:[...files.values()], total:first.total,
       taxonomies:Object.assign({},...pages.map(page => page.taxonomies)) };
-  })() };
+  })();
   packIndexes.set(pack.id,entry);
   entry.task.then(() => {
+    if (entry.cancelled) return;
     entry.expires = Date.now() + 120000;
     if (packIndexes.size > 12) {
       const oldest = [...packIndexes].find(([id,value]) => id !== pack.id && value.expires);
       if (oldest) packIndexes.delete(oldest[0]);
     }
   },() => { if (packIndexes.get(pack.id) === entry) packIndexes.delete(pack.id); });
-  return entry.task;
+  return entry;
 }
 
 function formatSamples(source,page,locator) {
@@ -417,7 +435,7 @@ function updateLibrary(edit) {
 }
 
 async function historyFile(id) {
-  const entry = (await readLibrary()).history.find(item => item.id === id);
+  const entry = (await readLibrary()).history.find(item => item?.id === id);
   if (!entry) throw new Error('Download não encontrado no histórico.');
   const file = await fs.stat(entry.file).catch(() => null);
   if (!file?.isFile()) throw new Error('O arquivo foi movido ou removido.');
@@ -590,7 +608,9 @@ const server = http.createServer(async (req, res) => {
       const pack = await findPack(id,url.searchParams.get('reference'));
       const page = Number(url.searchParams.get('page') || 1);
       if (!pack || !Number.isSafeInteger(page) || page < 1 || page > 1000) { res.writeHead(404).end(); return; }
-      json(res,await (url.searchParams.get('scope') === 'pack' ? indexPack(pack) : readPackPage(pack,page)));
+      if (res.destroyed) return;
+      const files = await (url.searchParams.get('scope') === 'pack' ? indexPack(pack,res) : readPackPage(pack,page));
+      if (!res.destroyed) json(res,files);
       return;
     }
     if (url.pathname === '/api/wave') {

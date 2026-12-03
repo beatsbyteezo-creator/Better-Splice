@@ -24,6 +24,7 @@ let catalogKey;
 let activeView = 'library';
 let activeSidebar = 'home';
 let packReturn;
+let packLoad;
 let library = { favorites:[],history:[] };
 let downloadedSamples = new Set();
 const seenPacks = new Set();
@@ -133,6 +134,8 @@ async function api(route, options) {
 }
 function show(name, active) {
   const sequence = ++request;
+  packLoad?.abort();
+  packLoad = undefined;
   finishLoading($('#status'));
   clearTimeout(previewWarmTimer);
   activeView = name;
@@ -149,7 +152,7 @@ function show(name, active) {
 }
 function applyLibrary(state) {
   library = state;
-  downloadedSamples = new Set(state.history.map(entry => entry.sampleId));
+  downloadedSamples = new Set(state.history.map(entry => entry?.sampleId));
   const favoritePacks = state.favorites.filter(entry => entry.type === 'pack').map(entry => entry.pack);
   fillShelf('favorite-list',favoritePacks.slice(0,14));
   $('#favorite-list').hidden = !favoritePacks.length;
@@ -221,11 +224,13 @@ function renderFavorites() {
 function renderHistory() {
   const list = $('#history-list');
   const date = new Intl.DateTimeFormat('pt-BR',{dateStyle:'short',timeStyle:'short'});
-  const records = library.history.map(entry => {
+  const records = library.history.filter(entry => entry && typeof entry === 'object').map(entry => {
     const row = item('article','','local-record');
     const details = item('div');
-    const filename = entry.file?.split(/[\\/]/).at(-1) || entry.name;
-    details.append(item('strong',filename),item('p',[entry.pack,entry.category,date.format(new Date(entry.savedAt))].filter(Boolean).join(' · '),'muted'));
+    const filename = (typeof entry.file === 'string' && entry.file.split(/[\\/]/).at(-1)) || entry.name || 'Arquivo sem nome';
+    const saved = Date.parse(entry.savedAt);
+    const timestamp = Number.isFinite(saved) ? date.format(saved) : '';
+    details.append(item('strong',filename),item('p',[entry.pack,entry.category,timestamp].filter(Boolean).join(' · '),'muted'));
     row.append(details,button('Abrir na pasta',async () => {
       try { await window.betterSplice.revealDownload(entry.id); }
       catch (error) { notice(error.message.replace(/^.*?Error: /,'')); }
@@ -1262,6 +1267,8 @@ async function openPack(pack) {
   const details = $('#details');
   for (const wave of details.querySelectorAll('canvas')) visibleWaves.unobserve(wave);
   const id = show('details','browse');
+  packLoad = new AbortController();
+  const options = {signal:packLoad.signal};
   details.scrollTop = 0;
   const navigation = item('div','','pack-navigation');
   navigation.append(button('← Voltar',() => {
@@ -1303,7 +1310,7 @@ async function openPack(pack) {
   details.replaceChildren(navigation,head);
   try {
     const route = itemRoute('files',pack);
-    let data = await api(route);
+    let data = await api(route,options);
     if (id !== request) return;
     bar.remove();
     head.classList.remove('is-loading');
@@ -1323,6 +1330,7 @@ async function openPack(pack) {
     let filters;
     let page = 1;
     let pageRequest = 0;
+    let requestedPage;
     const state = {values:new Map(),selectedTags:new Set(),expanded:false};
     const hasFilters = () => state.values.size > 0 || state.selectedTags.size > 0;
     function updateFilters(source) {
@@ -1355,14 +1363,19 @@ async function openPack(pack) {
     }
     async function go(next) {
       if (!index) {
+        requestedPage = next;
         const pending = ++pageRequest;
         try {
-          const result = await api(route + '&page=' + next);
+          const result = await api(route + '&page=' + next,options);
           if (id !== request || index || pending !== pageRequest) return;
+          requestedPage = undefined;
           data = result;
           updateFilters(data);
         } catch (error) {
-          if (id === request && !index && pending === pageRequest) notice(error.message);
+          if (id === request && !index && pending === pageRequest) {
+            requestedPage = undefined;
+            notice(error.message);
+          }
           return;
         }
       }
@@ -1378,7 +1391,7 @@ async function openPack(pack) {
           number.format(data.total) + ' samples disponíveis · Carregando o restante do pack…'));
       }
       try {
-        const result = data.pages <= 1 ? data : await api(route + '&scope=pack');
+        const result = data.pages <= 1 ? data : await api(route + '&scope=pack',options);
         while (id === request && filterPanel.querySelector('select:open')) {
           await new Promise(resolve => setTimeout(resolve,120));
         }
@@ -1392,7 +1405,8 @@ async function openPack(pack) {
         } else {
           progress.remove();
         }
-        render(filter.value.trim() || hasFilters() ? 1 : page);
+        render(requestedPage ?? (filter.value.trim() || hasFilters() ? 1 : page));
+        requestedPage = undefined;
       } catch (error) {
         if (id === request) {
           progress.hidden = false;
