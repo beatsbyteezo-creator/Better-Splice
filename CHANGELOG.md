@@ -1,4 +1,8 @@
-# Better Splice 1.2.20
+# Better Splice 1.2.21
+
+- O botão de download nas listas de samples agora se chama Baixar MP3.
+
+## 1.2.20
 
 - A tela dos packs mostra mais samples, com uma capa menor e formas de onda maiores. As miniaturas continuam na busca geral de samples.
 - A busca por nome, a contagem e os filtros ficam juntos. Etiquetas extras ficam em Mais tags, e os filtros ativos podem ser removidos individualmente.

@@ -1106,7 +1106,7 @@ function fileRow(sample, pack, queue, {showCover = true} = {}) {
       if (!response.ok) throw new Error('Prévia indisponível.');
     }));
   }
-  if (sample.hasPreview) actions.append(button('Baixar prévia MP3',async event => {
+  if (sample.hasPreview) actions.append(button('Baixar MP3',async event => {
     if (activeDownload) { notice('Aguarde o download atual ou cancele para baixar outro sample.'); return; }
     const control = event.currentTarget;
     const job = new AbortController();
@@ -1127,7 +1127,7 @@ function fileRow(sample, pack, queue, {showCover = true} = {}) {
     } finally {
       activeDownload = null;
       control.disabled = false;
-      control.textContent = 'Baixar prévia MP3';
+      control.textContent = 'Baixar MP3';
     }
   },'sample-download'));
   row.append(actions);
