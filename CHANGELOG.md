@@ -1,4 +1,9 @@
-# Better Splice 1.3.8
+# Better Splice 1.3.9
+
+- A conexão com o Splice mostra um modal escuro durante o carregamento. A janela oficial aparece quando o formulário de login estiver pronto.
+- A espera pode ser cancelada. Em caso de falha, o app oferece uma opção para tentar novamente.
+
+## 1.3.8
 
 - Arraste o MP3 direto pela forma de onda, pelo nome ou pela capa da linha do sample. Clicar na forma de onda continua servindo para avançar na prévia.
 - O arrasto reaproveita o MP3 já baixado e usa um ícone menor no Windows.

@@ -8,6 +8,7 @@ let window;
 let backend;
 let updater;
 let signInWindow;
+let signInReady = false;
 let tray;
 let quitting = false;
 let catalogSession;
@@ -24,7 +25,7 @@ function restoreWindow() {
     window.show();
   }
   window.focus();
-  if (signInWindow && !signInWindow.isDestroyed() && !signInWindow.isVisible()) signInWindow.show();
+  if (signInReady && signInWindow && !signInWindow.isDestroyed() && !signInWindow.isVisible()) signInWindow.show();
 }
 
 function profileImageFromPage() {
@@ -133,17 +134,28 @@ function allowSignIn(url) {
     ['accounts.google.com','appleid.apple.com'].includes(target.hostname);
 }
 
+function spliceLoginReady() {
+  return [...document.querySelectorAll('input[type="email"],input[type="password"],input[autocomplete="username"],input[name="email"]')]
+    .some(input => input.getClientRects().length && getComputedStyle(input).visibility === 'visible');
+}
+
 function openSpliceSignIn() {
-  if (signInWindow) { signInWindow.focus(); return Promise.resolve(null); }
+  if (signInWindow) { if (signInReady) signInWindow.focus(); return Promise.resolve(null); }
   const popup = new BrowserWindow({
     parent:window, title:'Entrar no Splice', width:910, height:730,
-    icon:appIcon,
+    icon:appIcon, show:false, backgroundColor:'#231e2c',
     autoHideMenuBar:true,
-    webPreferences:{partition:splicePartition,sandbox:true,contextIsolation:true,nodeIntegration:false}
+    webPreferences:{partition:splicePartition,sandbox:true,contextIsolation:true,nodeIntegration:false,backgroundThrottling:false}
   });
   signInWindow = popup;
   let confirmedLogin = false;
   let poll;
+  let loginPoll;
+  let loadingError;
+  const deadline = setTimeout(() => {
+    loadingError = 'O Splice demorou para abrir. Tente conectar novamente.';
+    popup.close();
+  },24000);
   let accountCheck = 0;
   async function checkSignedIn(attempt = 0, generation = ++accountCheck) {
     if (popup.isDestroyed() || generation !== accountCheck) return;
@@ -166,6 +178,31 @@ function openSpliceSignIn() {
   function checkNewPage() {
     clearTimeout(poll);
     void checkSignedIn();
+    clearTimeout(loginPoll);
+    if (!signInReady) void revealWhenReady();
+  }
+  let loginCheck = 0;
+  async function revealWhenReady(generation = ++loginCheck) {
+    if (popup.isDestroyed() || signInReady || generation !== loginCheck) return;
+    const current = URL.parse(popup.webContents.getURL());
+    if (!current || !allowSignIn(current.href)) return;
+    let ready = ['accounts.google.com','appleid.apple.com'].includes(current.hostname);
+    if ((current.hostname === 'splice.com' && /^\/accounts\//.test(current.pathname)) ||
+        (current.hostname === 'auth.splice.com' && /^\/u\/login(?:\/|$)/.test(current.pathname))) {
+      try { ready = await popup.webContents.executeJavaScript('(' + spliceLoginReady.toString() + ')()'); }
+      catch { /* The official page may still be navigating. */ }
+    }
+    if (popup.isDestroyed() || generation !== loginCheck) return;
+    if (ready && popup.webContents.getURL() === current.href) {
+      signInReady = true;
+      clearTimeout(deadline);
+      if (window && !window.isDestroyed()) {
+        window.webContents.send('splice-sign-in-ready');
+        if (window.isVisible()) popup.show();
+      }
+      return;
+    }
+    loginPoll = setTimeout(() => revealWhenReady(generation),150);
   }
   popup.webContents.on('did-finish-load',checkNewPage);
   popup.webContents.on('did-navigate-in-page',(_,url,isMainFrame) => {
@@ -184,16 +221,21 @@ function openSpliceSignIn() {
     : {action:'deny'});
   popup.loadURL(signInUrl).catch(error => {
     if (!popup.isDestroyed() && !String(error.message).includes('ERR_ABORTED')) {
-      dialog.showErrorBox('Entrar no Splice','Não foi possível abrir o login. ' + error.message);
+      loadingError = 'Não foi possível abrir o login do Splice. Tente novamente.';
       popup.close();
     }
   });
-  return new Promise(resolve => {
+  return new Promise((resolve,reject) => {
     popup.once('closed', () => {
       clearTimeout(poll);
+      clearTimeout(loginPoll);
+      clearTimeout(deadline);
       accountCheck++;
       signInWindow = undefined;
-      resolve(refreshAccount(confirmedLogin));
+      const shown = signInReady;
+      signInReady = false;
+      if (loadingError) reject(new Error(loadingError));
+      else resolve(shown || confirmedLogin ? refreshAccount(confirmedLogin) : null);
     });
   });
 }
@@ -259,6 +301,7 @@ if (!app.requestSingleInstanceLock()) {
     });
     for (const [channel,action] of [
       ['open-splice-sign-in',openSpliceSignIn],
+      ['cancel-splice-sign-in',() => { if (!signInReady) signInWindow?.close(); }],
       ['refresh-splice-access',() => refreshAccount()],
       ['update-state',() => updater.state()],
       ['start-update',() => updater.start()],

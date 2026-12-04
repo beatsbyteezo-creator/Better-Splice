@@ -1555,6 +1555,7 @@ $('#favorites').onclick = () => {
 };
 const accountButton = $('#splice-account');
 const welcome = $('#welcome');
+const spliceConnect = $('#splice-connect');
 async function finishWelcome() {
   if (welcome.open) welcome.close();
   await window.betterSplice?.dismissWelcome();
@@ -1579,12 +1580,26 @@ async function applySpliceAccess(access, announce) {
       : 'A sessão ainda não foi confirmada. Você pode tentar entrar novamente.');
 }
 accountButton.onclick = async () => {
+  if (!window.betterSplice || accountButton.disabled) return;
   accountButton.disabled = true;
-  notice('Entre na página oficial do Splice. O catálogo será atualizado assim que a sessão for detectada.');
+  notice();
+  spliceConnect.showModal();
   try { await applySpliceAccess(await window.betterSplice.openSpliceSignIn(),true); }
-  catch (error) { notice(error.message); }
-  finally { accountButton.disabled = false; }
+  catch (error) { notice(error.message.replace(/^.*?Error: /,''),() => accountButton.click()); }
+  finally {
+    if (spliceConnect.open) spliceConnect.close();
+    accountButton.disabled = false;
+  }
 };
+window.betterSplice?.onSpliceSignInReady?.(() => { if (spliceConnect.open) spliceConnect.close(); });
+function cancelSpliceConnection() {
+  window.betterSplice?.cancelSpliceSignIn().catch(error => notice(error.message));
+}
+$('#splice-connect-cancel').onclick = cancelSpliceConnection;
+spliceConnect.addEventListener('cancel',event => {
+  event.preventDefault();
+  cancelSpliceConnection();
+});
 $('#welcome-skip').onclick = () => finishWelcome().catch(error => notice(error.message));
 $('#welcome-login').onclick = () => {
   welcome.close();

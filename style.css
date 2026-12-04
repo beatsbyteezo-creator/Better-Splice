@@ -273,6 +273,13 @@ body.studio[data-theme="dark"] { background:radial-gradient(ellipse at 64% -35%,
 .welcome-actions { display:flex; flex-wrap:wrap; gap:9px; margin-top:22px; }
 #welcome-login { background:var(--studio-accent); color:#10252e; font-weight:750; }
 #welcome-skip { background:transparent; }
+#splice-connect { width:min(440px,calc(100% - 36px)); padding:30px; border:1px solid var(--studio-border); border-radius:20px; background:radial-gradient(ellipse at 50% -30%,#403350,#231e2c 72%); color:#f3edf9; text-align:center; box-shadow:0 20px 70px #0009; }
+#splice-connect::backdrop { background:#0a0f17aa; backdrop-filter:blur(4px); }
+#splice-connect .app-mark { margin:auto; width:44px; height:44px; }
+#splice-connect h2 { margin:13px 0 6px; font-size:25px; }
+#splice-connect p,.splice-connect-domain { color:#c9bfd3; }
+#splice-connect .sweep-line { height:3px; margin:20px 0 13px; }
+#splice-connect-cancel { display:block; margin:14px auto 0; }
 .studio .app-sidebar,.studio .topbar-destination,.studio .studio-shelf,.studio .catalog-card,.studio .pack-panel { border-color:transparent; }
 .studio .studio-shelf { margin:25px 0; padding:0; background:transparent; }
 .studio .recent-list { grid-auto-columns:minmax(174px,214px); padding:12px 6px 16px; gap:17px; }

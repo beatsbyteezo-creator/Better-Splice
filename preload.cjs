@@ -4,6 +4,10 @@ contextBridge.exposeInMainWorld('betterSplice', {
   chooseDownloadFolder: () => ipcRenderer.invoke('choose-download-folder'),
   openDownloadFolder: () => ipcRenderer.invoke('open-download-folder'),
   openSpliceSignIn: () => ipcRenderer.invoke('open-splice-sign-in'),
+  cancelSpliceSignIn: () => ipcRenderer.invoke('cancel-splice-sign-in'),
+  onSpliceSignInReady: callback => {
+    if (typeof callback === 'function') ipcRenderer.on('splice-sign-in-ready',() => callback());
+  },
   refreshSpliceAccess: () => ipcRenderer.invoke('refresh-splice-access'),
   shouldShowWelcome: () => ipcRenderer.invoke('should-show-welcome'),
   dismissWelcome: () => ipcRenderer.invoke('dismiss-welcome'),
