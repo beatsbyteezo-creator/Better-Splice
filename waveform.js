@@ -37,7 +37,7 @@
   }
 
   function getCtx() {
-    if (!audioCtx) audioCtx = new root.OfflineAudioContext(1, 1, 12000);
+    if (!audioCtx) audioCtx = new root.OfflineAudioContext(1, 1, 44100);
     return audioCtx;
   }
 
@@ -104,11 +104,43 @@
     return computePeaks(await getCtx().decodeAudioData(bytes),bars).map(p => Math.round(p * 100) / 100);
   }
 
+  async function decodePreview(bytes,bars) {
+    const audio = await getCtx().decodeAudioData(bytes);
+    const channels = Array.from({length:audio.numberOfChannels},(_,index) => audio.getChannelData(index));
+    const frameSize = channels.length * 2;
+    const dataSize = audio.length * frameSize;
+    const wav = new ArrayBuffer(44 + dataSize);
+    const view = new DataView(wav);
+    view.setUint32(0,0x52494646); // RIFF
+    view.setUint32(4,36 + dataSize,true);
+    view.setUint32(8,0x57415645); // WAVE
+    view.setUint32(12,0x666d7420); // fmt
+    view.setUint32(16,16,true);
+    view.setUint16(20,1,true);
+    view.setUint16(22,channels.length,true);
+    view.setUint32(24,audio.sampleRate,true);
+    view.setUint32(28,audio.sampleRate * frameSize,true);
+    view.setUint16(32,frameSize,true);
+    view.setUint16(34,16,true);
+    view.setUint32(36,0x64617461); // data
+    view.setUint32(40,dataSize,true);
+    let offset = 44;
+    for (let i = 0; i < audio.length; i++) {
+      for (const channel of channels) {
+        const value = Math.max(-1,Math.min(1,channel[i]));
+        view.setInt16(offset,Math.round(value * (value < 0 ? 32768 : 32767)),true);
+        offset += 2;
+      }
+    }
+    const peaks = computePeaks(audio,bars).map(p => Math.round(p * 100) / 100);
+    return {file:new Blob([wav],{type:'audio/wav'}),peaks};
+  }
+
   function cachePeaks(cacheKey,bars,peaks) {
     const key = cacheKey + '|' + bars;
     if (!memory.has(key) && memory.size >= 160) memory.delete(memory.keys().next().value);
     memory.set(key,peaks);
-    if (peakCache && key.startsWith('sample-v2:')) peakCache.write(key,peaks).catch(() => {});
+    if (peakCache && key.startsWith('sample-v3:')) peakCache.write(key,peaks).catch(() => {});
   }
 
   async function getPeaks(url, bars, cacheKey = url, loadBytes) {
@@ -117,7 +149,7 @@
     if (memory.has(key)) return memory.get(key);
     if (memory.size >= 160) memory.delete(memory.keys().next().value);
 
-    const isSample = key.startsWith('sample-v2:');
+    const isSample = key.startsWith('sample-v3:');
     const promise = (async () => {
       const cached = peakCache
         ? (isSample ? await peakCache.read(key).catch(() => null) : null)
@@ -280,7 +312,7 @@
     };
   }
 
-  const api = { create,getPeaks,decodePeaks,cachePeaks,setFetcher,setCache,draw };
+  const api = { create,getPeaks,decodePeaks,decodePreview,cachePeaks,setFetcher,setCache,draw };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.RealWaveform = api;
 })(typeof window !== 'undefined' ? window : globalThis);

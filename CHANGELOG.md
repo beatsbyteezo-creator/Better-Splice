@@ -1,4 +1,8 @@
-# Better Splice 1.3.6
+# Better Splice 1.3.7
+
+- A reprodução e as ondas dos samples usam o mesmo áudio decodificado. Isso corrige o descompasso em prévias MP3 cuja duração estimada era maior que a duração do áudio.
+
+## 1.3.6
 
 - As ondas da linha do sample e do player usam os picos do MP3 efetivamente reproduzido, mesmo se houver um desenho antigo no cache.
 - Um marcador fino indica a posição da reprodução nas duas ondas, inclusive durante trechos silenciosos.

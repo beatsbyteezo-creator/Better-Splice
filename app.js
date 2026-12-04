@@ -778,16 +778,14 @@ async function loadSampleAudio(sample) {
       return response.arrayBuffer();
     },() => { subtitle.textContent = previewRetryMessage; },signal);
     signal.throwIfAborted();
-    const file = new Blob([bytes],{type:'audio/mpeg'});
-    const peaks = await RealWaveform.decodePeaks(bytes,waveStyle.bars).catch(() => null);
+    const original = new Blob([bytes],{type:'audio/mpeg'});
+    const preview = await RealWaveform.decodePreview(bytes,waveStyle.bars).catch(() => null);
     signal.throwIfAborted();
-    if (peaks) {
-      activeWavePeaks = peaks;
-      RealWaveform.cachePeaks('sample-v2:' + sample.id,waveStyle.bars,peaks);
-    }
-    sampleObjectUrl = URL.createObjectURL(file);
+    activeWavePeaks = preview?.peaks || emptyWave;
+    if (preview) RealWaveform.cachePeaks('sample-v3:' + sample.id,waveStyle.bars,preview.peaks);
+    sampleObjectUrl = URL.createObjectURL(preview?.file || original);
     audio.src = sampleObjectUrl;
-    showDockWave(peaks || emptyWave);
+    showDockWave(activeWavePeaks);
     subtitle.textContent = label;
     attemptPlay();
   } catch (error) {
@@ -1085,7 +1083,7 @@ function fileRow(sample, pack, queue, {showCover = true} = {}) {
     wave.setAttribute('aria-valuenow','0');
     const move = position => seekSampleRow(sample,pack,queue,position);
     wave.realWave = RealWaveform.create(wave,'/api/' + itemRoute('preview',sample),{
-      ...waveStyle,cacheKey:'sample-v2:' + sample.id,onSeek:move
+      ...waveStyle,cacheKey:'sample-v3:' + sample.id,onSeek:move
     });
     wave.onkeydown = event => {
       const current = Number(wave.getAttribute('aria-valuenow')) / 100;

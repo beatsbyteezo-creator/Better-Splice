@@ -389,7 +389,7 @@ async function readWaveformPeaks(file) {
   const stored = await fs.readFile(file,'utf8').then(JSON.parse).catch(() => ({}));
   return stored && typeof stored === 'object' && !Array.isArray(stored) ? stored : {};
 }
-const waveformCacheKey = /^sample-v2:[\w-]{1,128}\|384$/;
+const waveformCacheKey = /^sample-v3:[\w-]{1,128}\|384$/;
 
 async function readJson(file, defaults, valid) {
   let contents;
