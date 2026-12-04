@@ -243,7 +243,7 @@ function renderFavorites() {
     },'destination-button');
     row.append(details,listen);
     if (window.betterSplice?.preparePreviewDrag) {
-      row.append(previewDragHandle(sample,() => api('favorite-sample?id=' + encodeURIComponent(sample.id))));
+      enablePreviewDrag(row,sample,() => api('favorite-sample?id=' + encodeURIComponent(sample.id)));
     }
     row.append(favoriteButton('sample',sample));
     list.append(row);
@@ -1004,15 +1004,14 @@ for (const event of ['play','pause','ended']) {
     }
   });
 }
-function previewDragHandle(sample, reload) {
-  const handle = item('button','Arrastar MP3','destination-button sample-drag');
-  handle.type = 'button';
-  handle.draggable = true;
-  handle.title = 'Arraste a prévia MP3 para outro programa';
-  handle.setAttribute('aria-label','Arrastar prévia MP3 de ' + sample.name);
+function enablePreviewDrag(row,sample,reload) {
+  row.draggable = true;
+  row.classList.add('preview-draggable');
+  row.title = 'Arraste a prévia MP3 para outro programa';
   let timer;
   let pending;
-  let dragged = false;
+  let gesture;
+  let releaseGesture;
   function prepare() {
     clearTimeout(timer);
     if (!pending) {
@@ -1025,25 +1024,48 @@ function previewDragHandle(sample, reload) {
     }
     return pending;
   }
-  handle.addEventListener('pointerenter',() => { timer = setTimeout(prepare,250); });
-  handle.addEventListener('pointerleave',() => clearTimeout(timer));
-  handle.addEventListener('pointerdown',event => {
+  row.addEventListener('pointerenter',() => { timer = setTimeout(prepare,150); });
+  row.addEventListener('pointerleave',() => clearTimeout(timer));
+  row.addEventListener('pointerdown',event => {
     if (event.button !== 0) return;
-    dragged = false;
+    releaseGesture?.();
+    const target = {allowed:!event.target.closest('button,a,input'),dragged:false,held:true};
+    gesture = target;
+    if (!target.allowed) return;
+    const release = (event) => {
+      if (event?.pointerId != null && event.pointerId !== pointerId) return;
+      target.held = false;
+      window.removeEventListener('pointerup',release,true);
+      window.removeEventListener('pointercancel',release,true);
+      window.removeEventListener('blur',release);
+      if (releaseGesture === release) releaseGesture = undefined;
+    };
+    const {pointerId} = event;
+    releaseGesture = release;
+    window.addEventListener('pointerup',release,true);
+    window.addEventListener('pointercancel',release,true);
+    window.addEventListener('blur',release);
     prepare();
   });
-  handle.addEventListener('click',async event => {
-    if (dragged && event.detail > 0) return;
-    notice(await prepare() ? 'Prévia pronta. Arraste o botão para outro programa.' : 'Não foi possível preparar a prévia.');
-  });
-  handle.addEventListener('dragstart',async event => {
+  row.addEventListener('click',event => {
+    if (!gesture?.dragged || event.detail === 0) return;
     event.preventDefault();
-    dragged = true;
-    if (await window.betterSplice.startPreviewDrag(sample.id).catch(() => false)) return;
-    notice('Preparando a prévia. Tente arrastar novamente em instantes.');
-    if (!await prepare()) notice('Não foi possível preparar a prévia.');
+    event.stopPropagation();
+  },true);
+  row.addEventListener('dragstart',async event => {
+    event.preventDefault();
+    const drag = gesture;
+    if (!drag?.allowed) return;
+    drag.dragged = true;
+    const start = () => window.betterSplice.startPreviewDrag(sample.id).catch(() => false);
+    if (await start()) return;
+    if (gesture !== drag || !row.isConnected) return;
+    notice('Preparando a prévia para arrastar…');
+    const ready = await prepare();
+    if (gesture !== drag || !row.isConnected) return;
+    if (ready && drag.held && await start()) { notice(); return; }
+    notice(ready ? 'Prévia pronta. Arraste pela forma de onda ou pelo nome.' : 'Não foi possível preparar a prévia.');
   });
-  return handle;
 }
 function fileRow(sample, pack, queue, {showCover = true} = {}) {
   const row = item('article','','sample');
@@ -1109,16 +1131,21 @@ function fileRow(sample, pack, queue, {showCover = true} = {}) {
   name.title = displayName;
   title.append(name,metadata);
   row.append(play);
-  if (showCover) row.append(cover(pack,'sample-cover'));
+  if (showCover) {
+    const artwork = cover(pack,'sample-cover');
+    artwork.draggable = false;
+    row.append(artwork);
+  }
   row.append(waveWrap,title);
   const actions = item('div','','sample-actions');
   actions.append(favoriteButton('sample',sample));
   if (sample.hasPreview && window.betterSplice?.preparePreviewDrag) {
-    actions.append(previewDragHandle(sample,async () => {
+    wave.title = 'Clique para avançar. Arraste para levar o MP3 a outro programa.';
+    enablePreviewDrag(row,sample,async () => {
       const response = await fetch('/api/' + itemRoute('preview',sample),{headers:{Range:'bytes=0-63'}});
       await response.arrayBuffer();
       if (!response.ok) throw new Error('Prévia indisponível.');
-    }));
+    });
   }
   async function downloadPreview() {
     if (activeDownload) { notice('Aguarde o download atual ou cancele para baixar outro sample.'); return; }

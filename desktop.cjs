@@ -213,7 +213,8 @@ if (!app.requestSingleInstanceLock()) {
       console.error('Limpeza de prévias temporárias:',error.message);
       dragDirectory = undefined;
     }
-    const dragIcon = nativeImage.createFromPath(path.join(__dirname,'assets','better-splice.png')).resize({width:32,height:32});
+    const dragMark = nativeImage.createFromPath(path.join(__dirname,'assets','better-splice.png')).resize({width:16,height:16});
+    const dragIcon = nativeImage.createFromBuffer(dragMark.toPNG(),{scaleFactor:1});
     backend = await startServer({catalogFetch:catalogSession.fetch.bind(catalogSession),settingsPath,dragDirectory});
     window = new BrowserWindow({
       title: 'Better Splice',

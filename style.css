@@ -48,8 +48,10 @@ body.studio.player-active .app-layout { height:calc(100dvh - 30px - var(--player
 .pack-title-row .pack-title { margin:0; }
 .sample-actions { display:flex; align-items:center; gap:6px; grid-column:6; grid-row:1; }
 .studio :is(.pack-title-row,.sample-actions) .library-favorite { width:40px; height:40px; font-size:19px; }
-.sample-drag { cursor:grab; user-select:none; min-height:34px; font-size:12px; }
-.sample-drag:active { cursor:grabbing; }
+.preview-draggable { user-select:none; }
+.preview-draggable :is(.sample-content,.sample-waveform,.sample-cover),
+.local-record.preview-draggable > div { cursor:grab; }
+.preview-draggable :is(.sample-content,.sample-waveform,.sample-cover):active { cursor:grabbing; }
 .sample-detail.downloaded-badge { color:var(--studio-accent); background:#8fe5d020; }
 @media (max-width:760px) {
   .sample-actions { grid-column:-2 / -1; }

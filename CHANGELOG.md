@@ -1,4 +1,9 @@
-# Better Splice 1.3.7
+# Better Splice 1.3.8
+
+- Arraste o MP3 direto pela forma de onda, pelo nome ou pela capa da linha do sample. Clicar na forma de onda continua servindo para avançar na prévia.
+- O arrasto reaproveita o MP3 já baixado e usa um ícone menor no Windows.
+
+## 1.3.7
 
 - A reprodução e as ondas dos samples usam o mesmo áudio decodificado. Isso corrige o descompasso em prévias MP3 cuja duração estimada era maior que a duração do áudio.
 

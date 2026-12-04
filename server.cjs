@@ -16,6 +16,7 @@ let access = { packs:false, samples:false };
 const exec = promisify(execFile);
 let preferences = process.env.BETTER_SPLICE_SETTINGS || path.join(__dirname, 'settings.json');
 let collectionFile;
+let dragFiles;
 const fileTasks = new Map();
 const defaultFolder = path.join(homedir(), 'Downloads', 'Better Splice');
 const collections = new Set(['hip-hop','house','pop','trap','rnb','techno','cinematic','ambient','synthwave']);
@@ -472,6 +473,10 @@ function previewDragFiles(directory) {
   const ready = new Map();
   const pending = new Map();
 
+  function rememberSavedPreview(id,file) {
+    return remember(ready,512,{id,file}).file;
+  }
+
   function dragPreviewFile(id) {
     if (typeof id !== 'string' || !id || id.length > 128) return;
     const entry = ready.get(id);
@@ -482,14 +487,19 @@ function previewDragFiles(directory) {
   }
 
   async function prepareDragPreview(id) {
-    if (!directory || typeof id !== 'string' || !id || id.length > 128) return;
+    if (typeof id !== 'string' || !id || id.length > 128) return;
     const existing = dragPreviewFile(id);
     if (existing) return existing;
     if (pending.has(id)) return pending.get(id);
-    const sample = findSample(id);
-    if (!sample?.preview) return;
-
     const task = (async () => {
+      const {history} = await readLibrary();
+      for (const entry of history) {
+        if (entry?.sampleId !== id || typeof entry.file !== 'string' || !path.isAbsolute(entry.file) ||
+            !/ - preview(?: \(\d+\))?\.mp3$/i.test(entry.file)) continue;
+        if ((await fs.stat(entry.file).catch(() => null))?.isFile()) return rememberSavedPreview(id,entry.file);
+      }
+      const sample = findSample(id);
+      if (!directory || !sample?.preview) return;
       const subfolder = path.join(directory,createHash('sha256').update(id).digest('hex'));
       const file = path.join(subfolder,safeName(path.parse(sample.name).name) + ' - preview.mp3');
       const previous = await fs.stat(file).catch(error => {
@@ -506,14 +516,14 @@ function previewDragFiles(directory) {
           await fs.rm(temporary,{force:true}).catch(() => {});
         }
       }
-      return remember(ready,512,{id,file}).file;
+      return dragPreviewFile(id) || rememberSavedPreview(id,file);
     })();
     pending.set(id,task);
     try { return await task; }
     finally { pending.delete(id); }
   }
 
-  return { dragPreviewFile,prepareDragPreview };
+  return { dragPreviewFile,prepareDragPreview,rememberSavedPreview };
 }
 
 async function body(req, limit) {
@@ -619,6 +629,7 @@ const server = http.createServer(async (req, res) => {
         const entry = {id:randomUUID(),sampleId:sample.id,name:sample.name,category:sample.category,
           pack:sample.packName || sample.locator?.pack?.name, file, savedAt:new Date().toISOString()};
         await updateLibrary(state => { state.history.unshift(entry); });
+        dragFiles.rememberSavedPreview(sample.id,file);
         json(res,{file,entry});
         return;
       }
@@ -783,7 +794,7 @@ function startServer({catalogFetch,settingsPath,dragDirectory} = {}) {
   signedInFetch = catalogFetch;
   preferences = settingsPath || preferences;
   collectionFile = path.join(path.dirname(preferences),path.basename(preferences,'.json') + '-library.json');
-  const dragFiles = previewDragFiles(dragDirectory);
+  dragFiles = previewDragFiles(dragDirectory);
   return new Promise((resolve, reject) => {
     server.once('error', reject);
     server.listen(0, '127.0.0.1', () => {
