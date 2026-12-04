@@ -13,6 +13,7 @@ let playingSample;
 let pendingRowSeek;
 let waveLoading = false;
 let dockWave;
+let activeWavePeaks;
 let downloadTimer;
 let activeDownload;
 let searchTerm = '';
@@ -37,7 +38,7 @@ let recentCheckRunning = false;
 let previewWarmTimer;
 const waveStyle = {
   played:() => document.body.dataset.theme === 'light' ? '#475569' : '#e2e8f0',
-  idle:'rgba(184,197,207,.56)',bars:384,barWidth:2,gap:1
+  idle:'rgba(184,197,207,.56)',bars:384,barWidth:2,gap:1,cursor:true
 };
 const emptyWave = [.08];
 let waveFrame;
@@ -677,12 +678,9 @@ function playerRow(sample) {
   const scope = activeView === 'details' ? $('#details') : activeView === 'library' ? $('#search-results') : null;
   return sample && scope?.querySelector('canvas[data-id="' + CSS.escape(sample.id) + '"]');
 }
-function showDockWave(sample,file) {
+function showDockWave(peaks) {
   dockWave?.destroy();
-  dockWave = RealWaveform.create(playerWave,'',{
-    ...waveStyle,cacheKey:(sample.packPreview ? 'pack:' : 'sample:') + sample.id,
-    loadBytes:() => file.arrayBuffer()
-  });
+  dockWave = RealWaveform.create(playerWave,'',{...waveStyle,peaks});
 }
 function paintPlayerWave() {
   if (dock.classList.contains('hidden')) return;
@@ -694,6 +692,7 @@ function paintPlayerWave() {
   if (dockWave) dockWave.setProgress(progress);
   else RealWaveform.draw(playerWave,emptyWave,0,waveStyle);
   if (paintedRow !== row) setRowProgress(paintedRow,0);
+  if (activeWavePeaks) row?.realWave?.setPeaks(activeWavePeaks);
   setRowProgress(row,progress);
   paintedRow = row;
   const time = seconds => Math.floor(seconds / 60) + ':' + String(Math.floor(seconds % 60)).padStart(2,'0') +
@@ -742,6 +741,7 @@ function playSample(sample, pack, queue, startAt) {
   document.body.classList.add('player-active');
   dockWave?.destroy();
   dockWave = undefined;
+  activeWavePeaks = undefined;
   waveLoading = true;
   paintPlayerWave();
   if (sample.packPreview) loadPackAudio(sample);
@@ -779,9 +779,15 @@ async function loadSampleAudio(sample) {
     },() => { subtitle.textContent = previewRetryMessage; },signal);
     signal.throwIfAborted();
     const file = new Blob([bytes],{type:'audio/mpeg'});
+    const peaks = await RealWaveform.decodePeaks(bytes,waveStyle.bars).catch(() => null);
+    signal.throwIfAborted();
+    if (peaks) {
+      activeWavePeaks = peaks;
+      RealWaveform.cachePeaks('sample-v2:' + sample.id,waveStyle.bars,peaks);
+    }
     sampleObjectUrl = URL.createObjectURL(file);
     audio.src = sampleObjectUrl;
-    showDockWave(sample,file);
+    showDockWave(peaks || emptyWave);
     subtitle.textContent = label;
     attemptPlay();
   } catch (error) {
@@ -839,8 +845,10 @@ async function loadPackAudio(sample) {
     subtitle.textContent = 'Prévia do pack · ' + playerPack.maker;
     packObjectUrl = URL.createObjectURL(file);
     audio.src = packObjectUrl;
-    showDockWave(sample,file);
+    showDockWave(emptyWave);
     attemptPlay();
+    const peaks = await RealWaveform.decodePeaks(await file.arrayBuffer(),waveStyle.bars).catch(() => null);
+    if (!request.signal.aborted && peaks) dockWave?.setPeaks(peaks);
   } catch {
     if (!request.signal.aborted && !packObjectUrl) {
       dock.classList.remove('is-buffering');
@@ -1077,7 +1085,7 @@ function fileRow(sample, pack, queue, {showCover = true} = {}) {
     wave.setAttribute('aria-valuenow','0');
     const move = position => seekSampleRow(sample,pack,queue,position);
     wave.realWave = RealWaveform.create(wave,'/api/' + itemRoute('preview',sample),{
-      ...waveStyle,cacheKey:'sample:' + sample.id,onSeek:move
+      ...waveStyle,cacheKey:'sample-v2:' + sample.id,onSeek:move
     });
     wave.onkeydown = event => {
       const current = Number(wave.getAttribute('aria-valuenow')) / 100;

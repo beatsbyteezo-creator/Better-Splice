@@ -79,15 +79,14 @@
 
   function computePeaks(audio, bars) {
     const len = audio.length;
-    const block = Math.max(1, Math.floor(len / bars));
-    const step = Math.max(1, Math.floor(block / 400));
     const peaks = new Array(bars).fill(0);
 
     for (let c = 0; c < audio.numberOfChannels; c++) {
       const data = audio.getChannelData(c);
       for (let i = 0; i < bars; i++) {
-        const start = i * block;
-        const end = Math.min(len, start + block);
+        const start = Math.floor(i * len / bars);
+        const end = Math.min(len,Math.max(start + 1,Math.floor((i + 1) * len / bars)));
+        const step = Math.max(1,Math.floor((end - start) / 400));
         let max = 0;
         for (let j = start; j < end; j += step) {
           const v = Math.abs(data[j]);
@@ -101,13 +100,24 @@
     return peaks.map((p) => Math.pow(p / top, 0.75));
   }
 
+  async function decodePeaks(bytes,bars) {
+    return computePeaks(await getCtx().decodeAudioData(bytes),bars).map(p => Math.round(p * 100) / 100);
+  }
+
+  function cachePeaks(cacheKey,bars,peaks) {
+    const key = cacheKey + '|' + bars;
+    if (!memory.has(key) && memory.size >= 160) memory.delete(memory.keys().next().value);
+    memory.set(key,peaks);
+    if (peakCache && key.startsWith('sample-v2:')) peakCache.write(key,peaks).catch(() => {});
+  }
+
   async function getPeaks(url, bars, cacheKey = url, loadBytes) {
     bars = bars || DEFAULT_BARS;
     const key = cacheKey + '|' + bars;
     if (memory.has(key)) return memory.get(key);
     if (memory.size >= 160) memory.delete(memory.keys().next().value);
 
-    const isSample = key.startsWith('sample:');
+    const isSample = key.startsWith('sample-v2:');
     const promise = (async () => {
       const cached = peakCache
         ? (isSample ? await peakCache.read(key).catch(() => null) : null)
@@ -115,11 +125,13 @@
       if (cached?.length === bars) return cached;
       const peaks = await schedule(async () => {
         const buffer = await (loadBytes ? loadBytes() : fetchAudio(url));
-        return computePeaks(await getCtx().decodeAudioData(buffer), bars).map(p => Math.round(p * 100) / 100);
+        return decodePeaks(buffer,bars);
       });
-      if (peakCache) {
-        if (isSample) peakCache.write(key,peaks).catch(() => {});
-      } else writeCache(key,peaks);
+      if (memory.get(key) === promise) {
+        if (peakCache) {
+          if (isSample) peakCache.write(key,peaks).catch(() => {});
+        } else writeCache(key,peaks);
+      }
       return peaks;
     })();
 
@@ -127,7 +139,7 @@
     try {
       const peaks = await promise;
       if (memory.get(key) === promise) memory.set(key, peaks);
-      return peaks;
+      return memory.get(key) || peaks;
     } catch (err) {
       if (memory.get(key) === promise) memory.delete(key);
       throw err;
@@ -165,7 +177,7 @@
         let value = 0;
         for (let j = from; j < to && j < peaks.length; j++) value = Math.max(value,peaks[j]);
         const height = Math.max(o.minHeight,value * h * .92);
-        path.roundRect(i * pitch,(h - height) / 2,barWidth,height,barWidth / 2);
+        path.roundRect(i * pitch + (pitch - barWidth) / 2,(h - height) / 2,barWidth,height,barWidth / 2);
       }
       cached = {key:shapeKey,peaks,path};
       shapes.set(canvas,cached);
@@ -173,23 +185,29 @@
     g.fillStyle = o.idle;
     g.fill(cached.path);
     if (progress > 0) {
+      const color = typeof o.played === 'function' ? o.played() : o.played;
       g.save();
       g.beginPath();
       g.rect(0,0,w * progress,h);
       g.clip();
       g.clearRect(0,0,w,h);
-      g.fillStyle = typeof o.played === 'function' ? o.played() : o.played;
+      g.fillStyle = color;
       g.fill(cached.path);
       g.restore();
+      if (progress < 1 && o.cursor) {
+        g.fillStyle = color;
+        g.fillRect(w * progress - .5,2,1,Math.max(0,h - 4));
+      }
     }
   }
 
   function create(canvas, url, opts) {
     opts = opts || {};
     const bars = opts.bars || DEFAULT_BARS;
-    let peaks = new Array(bars).fill(0.08);
+    let peaks = opts.peaks || new Array(bars).fill(0.08);
     let progress = 0;
-    let loaded = false;
+    let loaded = Boolean(opts.peaks);
+    let replaced = loaded;
     let disposed = false;
     let visibility;
     let resize;
@@ -202,14 +220,15 @@
       if (loaded || disposed) return;
       loaded = true;
       try {
-        peaks = await getPeaks(url,bars,opts.cacheKey,opts.loadBytes);
+        const result = await getPeaks(url,bars,opts.cacheKey,opts.loadBytes);
+        if (!replaced) peaks = result;
       } catch (e) {
         console.warn('Waveform: não foi possível ler o áudio', e);
       }
       redraw();
     }
 
-    if ('IntersectionObserver' in root) {
+    if (!loaded && 'IntersectionObserver' in root) {
       visibility = new IntersectionObserver((entries) => {
         if (entries.some((e) => e.isIntersecting)) {
           visibility.disconnect();
@@ -245,6 +264,13 @@
         redraw();
       },
       redraw,
+      setPeaks(next) {
+        if (disposed || next === peaks) return;
+        loaded = replaced = true;
+        visibility?.disconnect();
+        peaks = next;
+        redraw();
+      },
       destroy() {
         disposed = true;
         visibility?.disconnect();
@@ -254,7 +280,7 @@
     };
   }
 
-  const api = { create, getPeaks, setFetcher, setCache, draw };
+  const api = { create,getPeaks,decodePeaks,cachePeaks,setFetcher,setCache,draw };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.RealWaveform = api;
 })(typeof window !== 'undefined' ? window : globalThis);
