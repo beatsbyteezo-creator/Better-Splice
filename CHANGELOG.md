@@ -1,4 +1,8 @@
-# Better Splice 1.3.3
+# Better Splice 1.3.4
+
+- O trecho tocado das formas de onda aparece em branco frio no tema escuro e em cinza frio no tema claro, tanto nas linhas de samples quanto no player inferior.
+
+## 1.3.3
 
 - As formas de onda das linhas e do player inferior são calculadas do MP3 da prévia. O trecho já tocado fica em verde-água.
 - Clicar na onda avança para o ponto escolhido. Ao selecionar outro sample pela onda, a reprodução começa naquela posição.

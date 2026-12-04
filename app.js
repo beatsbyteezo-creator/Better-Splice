@@ -35,7 +35,10 @@ const recentRefreshInterval = 60000;
 let lastRecentCheck = 0;
 let recentCheckRunning = false;
 let previewWarmTimer;
-const waveStyle = {played:'#5eead4',idle:'rgba(184,197,207,.56)',bars:384,barWidth:2,gap:1};
+const waveStyle = {
+  played:() => document.body.dataset.theme === 'light' ? '#475569' : '#e2e8f0',
+  idle:'rgba(184,197,207,.56)',bars:384,barWidth:2,gap:1
+};
 const emptyWave = [.08];
 let waveFrame;
 let paintedRow;
@@ -1470,6 +1473,8 @@ $('#open-folder').onclick = async () => {
 function setTheme(theme) {
   document.body.dataset.theme = theme;
   $('#theme-label').textContent = theme === 'light' ? 'Tema escuro' : 'Tema claro';
+  dockWave?.redraw();
+  for (const row of document.querySelectorAll('.sample-waveform')) row.realWave?.redraw();
 }
 setTheme('dark');
 function updateWindowControls(maximized) {

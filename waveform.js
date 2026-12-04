@@ -178,7 +178,7 @@
       g.rect(0,0,w * progress,h);
       g.clip();
       g.clearRect(0,0,w,h);
-      g.fillStyle = o.played;
+      g.fillStyle = typeof o.played === 'function' ? o.played() : o.played;
       g.fill(cached.path);
       g.restore();
     }
