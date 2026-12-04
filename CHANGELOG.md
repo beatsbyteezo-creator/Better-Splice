@@ -1,4 +1,10 @@
-# Better Splice 1.3.1
+# Better Splice 1.3.2
+
+- O Início mostra até oito prévias de packs e samples tocadas recentemente e guarda a lista entre sessões.
+- Os carrosséis têm títulos alinhados, setas maiores e borda esmaecida quando há mais cards. O botão de play ocupa menos espaço na arte.
+- Os cards mostram o gênero e a quantidade de samples quando o pack já foi aberto. O gênero selecionado tem mais contraste.
+
+## 1.3.1
 
 - A reprodução e o download de prévias de samples tentam novamente uma vez se o áudio demorar para chegar.
 - Se a segunda tentativa falhar, o app mostra um aviso em português e oferece o botão Tentar novamente.

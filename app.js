@@ -28,6 +28,9 @@ let packLoad;
 let library = { favorites:[],history:[] };
 let downloadedSamples = new Set();
 const seenPacks = new Set();
+const packSampleCounts = new Map();
+let recentPreviews = [];
+let recordedPlayback;
 let shelvesRequest = 0;
 const recentRefreshInterval = 60000;
 let lastRecentCheck = 0;
@@ -165,6 +168,7 @@ function show(name, active) {
   if (name === 'library') $('#catalog-title').textContent = $('#' + active).lastChild.textContent;
   $('#home-genres').hidden = active !== 'home';
   $('#favorite-shelf').hidden = active !== 'home' || !library.favorites.length;
+  updatePlayedShelf();
   document.body.classList.toggle('pack-view-active',name === 'details');
   notice();
   $('.shell').scrollTop = 0;
@@ -268,6 +272,11 @@ function cover(pack, className) {
   image.loading = 'lazy';
   return image;
 }
+function packCardMeta(meta,pack) {
+  const count = packSampleCounts.get(pack.id);
+  meta.textContent = [pack.genre,count == null ? '' : number.format(count) + (count === 1 ? ' sample' : ' samples')]
+    .filter(Boolean).join(' · ');
+}
 function card(pack) {
   const result = item('article','','catalog-card');
   result.dataset.packId = pack.id;
@@ -286,11 +295,9 @@ function card(pack) {
   }
   const details = button('',() => openPack(pack),'catalog-open catalog-card-body');
   details.append(item('span',pack.name,'catalog-pack-title'));
-  if (pack.genre) {
-    const genres = item('span','','catalog-meta');
-    genres.append(item('span',pack.genre));
-    details.append(genres);
-  }
+  const metadata = item('span','','catalog-meta');
+  packCardMeta(metadata,pack);
+  details.append(metadata);
   result.append(shell,favoriteButton('pack',pack),details,item('div',pack.maker,'catalog-card-footer'));
   return result;
 }
@@ -396,6 +403,7 @@ function showError(message, retry) {
   status.scrollIntoView({block:'nearest'});
 }
 async function openPage(page, refresh = false) {
+  updatePlayedShelf();
   const id = ++request;
   const genre = $('#genre').value;
   const sort = $('#sort').value;
@@ -448,6 +456,7 @@ async function openPage(page, refresh = false) {
   }
 }
 async function runSearch(page = 1, refresh = false) {
+  updatePlayedShelf();
   const term = searchTerm;
   const filterHost = $('#search-filters');
   $('#search-modes').hidden = !term;
@@ -1046,6 +1055,12 @@ for (const event of ['loadedmetadata','emptied','seeking','seeked']) audio.addEv
 audio.addEventListener('timeupdate',() => { if (waveFrame == null) paintPlayerWave(); });
 audio.addEventListener('playing',() => {
   if (waveFrame === undefined || waveFrame === null) advanceWave();
+  if (!playingSample || recordedPlayback === playingSample) return;
+  recordedPlayback = playingSample;
+  const sample = playingSample;
+  const type = sample.packPreview ? 'pack' : 'sample';
+  api('recent-preview',{method:'POST',body:JSON.stringify({type,id:sample.id,reference:sample.reference})})
+    .then(renderPlayedShelf).catch(() => {});
 });
 for (const event of ['pause','ended','error','waiting']) audio.addEventListener(event,() => {
   if (waveFrame) cancelAnimationFrame(waveFrame);
@@ -1379,6 +1394,15 @@ async function openPack(pack) {
     const route = itemRoute('files',pack);
     let data = await api(route,options);
     if (id !== request) return;
+    if (Number.isSafeInteger(data.total) && data.total >= 0) {
+      if (!packSampleCounts.has(pack.id) && packSampleCounts.size >= 300) {
+        packSampleCounts.delete(packSampleCounts.keys().next().value);
+      }
+      packSampleCounts.set(pack.id,data.total);
+      for (const meta of document.querySelectorAll('[data-pack-id="' + CSS.escape(pack.id) + '"] .catalog-meta')) {
+        packCardMeta(meta,pack);
+      }
+    }
     bar.remove();
     head.classList.remove('is-loading');
     if (data.description) {
@@ -1631,7 +1655,9 @@ $('#refresh-library').onclick = () => {
 $('#search-form').onsubmit = event => { event.preventDefault(); searchTerm = $('#filter').value.trim(); runSearch(); };
 const shelfPositions = new WeakMap();
 function updateShelfControls(shelf) {
+  const remaining = shelf.scrollWidth - shelf.clientWidth - shelf.scrollLeft;
   const overflow = shelf.scrollWidth - shelf.clientWidth > 2;
+  shelf.classList.toggle('can-scroll-right',remaining > 2);
   for (const control of document.querySelectorAll('[data-shelf="' + shelf.id + '"]')) control.disabled = !overflow;
 }
 function fillShelf(id,packs) {
@@ -1644,6 +1670,7 @@ function fillShelf(id,packs) {
 const shelfObserver = new ResizeObserver(entries => entries.forEach(entry => updateShelfControls(entry.target)));
 for (const shelf of document.querySelectorAll('#shelf,#new-list,#favorite-list')) {
   shelfObserver.observe(shelf);
+  shelf.addEventListener('scroll',() => updateShelfControls(shelf),{passive:true});
   for (const event of ['scrollend','wheel','pointerdown']) shelf.addEventListener(event,() => shelfPositions.delete(shelf));
 }
 for (const control of document.querySelectorAll('[data-shelf]')) control.onclick = () => {
@@ -1673,6 +1700,31 @@ function setSearchMode(mode) {
   searchMode = mode;
   for (const entry of ['samples','packs']) $('#search-' + entry).setAttribute('aria-pressed',String(mode === entry));
 }
+function updatePlayedShelf() {
+  $('#played-shelf').hidden = activeSidebar !== 'home' || Boolean(searchTerm || $('#genre').value) || !recentPreviews.length;
+}
+function renderPlayedShelf(entries) {
+  recentPreviews = entries.filter(entry => entry?.pack || entry?.sample);
+  const cards = recentPreviews.map(entry => {
+    const media = entry.pack || entry.sample;
+    const name = entry.pack ? media.name : media.name.replace(/\.[^.]+$/,'') || media.name;
+    const control = button('',async () => {
+      if (entry.pack) { playPackPreview(entry.pack); return; }
+      control.disabled = true;
+      try {
+        const sample = await api('recent-sample?id=' + encodeURIComponent(entry.id));
+        if (!sample.hasPreview) throw new Error('Esta prévia não está mais disponível.');
+        playSample(sample,{name:sample.packName || 'Splice',image:sample.image},[sample]);
+      } catch (error) { notice(error.message); }
+      finally { control.disabled = false; }
+    },'played-preview');
+    control.setAttribute('aria-label','Ouvir prévia de ' + name);
+    control.append(cover(media,'played-cover'),item('span',name,'played-name'),item('span','▶','played-play'));
+    return control;
+  });
+  $('#played-list').replaceChildren(...cards);
+  updatePlayedShelf();
+}
 for (const mode of ['samples','packs']) $('#search-' + mode).onclick = () => {
   setSearchMode(mode);
   runSearch();
@@ -1682,6 +1734,7 @@ api('settings').then(data => {
 }).catch(error => notice(error.message));
 api('library').then(state => {
   applyLibrary(state);
+  if (!recordedPlayback) renderPlayedShelf(state.recentPreviews || []);
   if (!volumeChanged) {
     volume.value = String(state.volume);
     updateVolume();

@@ -41,6 +41,10 @@
     <header class="catalog-heading studio-heading"><div><h1 id="catalog-title">Início</h1><p>Encontre samples e packs do Splice.</p></div><button id="refresh-library" class="destination-button" type="button">↻ Atualizar</button></header>
     <form id="search-form"><label class="catalog-search"><span aria-hidden="true">⌕</span><input id="filter" type="search" aria-label="Pesquisar no Splice" placeholder="Buscar vocal, 808, Oliver…" maxlength="120"></label><button class="destination-button">Buscar</button></form>
     <div id="home-genres" role="group" aria-label="Atalhos por gênero"></div>
+    <section id="played-shelf" class="studio-shelf" hidden>
+      <div class="shelf-heading"><h2>Tocados recentemente</h2></div>
+      <div id="played-list"></div>
+    </section>
     <section id="favorite-shelf" class="recent-shelf studio-shelf" hidden>
       <div class="shelf-heading"><h2>Seus favoritos</h2><div class="studio-shelf-controls"><button data-shelf="favorite-list" data-step="-1" type="button" aria-label="Favoritos anteriores">‹</button><button data-shelf="favorite-list" data-step="1" type="button" aria-label="Próximos favoritos">›</button><button id="view-all-favorites" class="destination-button" type="button">Ver todos</button></div></div>
       <div id="favorite-list" class="recent-list"></div>

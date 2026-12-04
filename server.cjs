@@ -70,8 +70,11 @@ function findSample(id, reference) {
 }
 
 async function findPack(id, reference) {
-  const pack = catalog.get(id) || referencedItem('pack',id,reference) ||
-    (await readLibrary()).favorites.find(item => item.type === 'pack' && item.id === id)?.pack;
+  let pack = catalog.get(id) || referencedItem('pack',id,reference);
+  if (!pack) {
+    const state = await readLibrary();
+    pack = [...state.favorites,...state.recentPreviews].find(item => item?.type === 'pack' && item.id === id)?.pack;
+  }
   if (pack) return remember(catalog,catalogLimit,pack);
 }
 
@@ -420,7 +423,8 @@ async function readLibraryFile(file) {
     (state.volume == null || Number.isFinite(state.volume)) &&
     (state.favorites == null || Array.isArray(state.favorites)) &&
     (state.history == null || Array.isArray(state.history)));
-  return { volume:state.volume ?? .35, favorites:state.favorites || [], history:state.history || [] };
+  return { volume:state.volume ?? .35, favorites:state.favorites || [], history:state.history || [],
+    recentPreviews:Array.isArray(state.recentPreviews) ? state.recentPreviews : [] };
 }
 
 function readLibrary() {
@@ -562,6 +566,19 @@ const server = http.createServer(async (req, res) => {
         json(res,{ folder:await setFolder(selected) });
         return;
       }
+      if (url.pathname === '/api/recent-preview') {
+        const {type,id,reference} = JSON.parse(await body(req,32768));
+        if (!['pack','sample'].includes(type) || typeof id !== 'string') throw new Error('Prévia inválida.');
+        const source = type === 'pack' ? await findPack(id,reference) : findSample(id,reference);
+        if (!source?.preview) throw new Error('Prévia indisponível.');
+        const {preview,locator,...sample} = source;
+        const entry = type === 'pack' ? {type,id,pack:source} : {type,id,sample,locator};
+        const state = await updateLibrary(library => {
+          library.recentPreviews = [entry,...library.recentPreviews.filter(item => item && (item.type !== type || item.id !== id))].slice(0,8);
+        });
+        json(res,state.recentPreviews);
+        return;
+      }
       if (url.pathname === '/api/save-preview') {
         const sample = findSample(url.searchParams.get('id'),url.searchParams.get('reference'));
         const bytes = await getSamplePreview(sample);
@@ -578,9 +595,11 @@ const server = http.createServer(async (req, res) => {
     if (req.method !== 'GET') { res.writeHead(405).end(); return; }
     if (url.pathname === '/api/settings') { json(res,{ folder:await folder() }); return; }
     if (url.pathname === '/api/library') { json(res,await readLibrary()); return; }
-    if (url.pathname === '/api/favorite-sample') {
+    if (['/api/favorite-sample','/api/recent-sample'].includes(url.pathname)) {
       const id = url.searchParams.get('id');
-      const favorite = (await readLibrary()).favorites.find(item => item.type === 'sample' && item.id === id);
+      const state = await readLibrary();
+      const entries = url.pathname === '/api/recent-sample' ? state.recentPreviews : state.favorites;
+      const favorite = entries.find(item => item?.type === 'sample' && item.id === id);
       if (!favorite) { res.writeHead(404).end(); return; }
       const sample = findSample(id) || await refreshSample(favorite);
       if (!sample) throw new Error('O sample mudou de página no Splice. Procure pelo nome para encontrá-lo novamente.');

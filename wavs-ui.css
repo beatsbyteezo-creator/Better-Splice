@@ -3292,16 +3292,17 @@ body[data-theme="light"] .social-close { border-color: #3027441b; color: #292435
 .catalog-pack-preview {
   position: absolute;
   z-index: 2;
-  inset: auto auto 9px 9px;
+  inset: auto auto 7px 7px;
   display: grid;
   place-items: center;
-  width: 36px;
+  width: 30px;
   aspect-ratio: 1;
   padding: 0;
   border: 1px solid #ffffff38;
   border-radius: 50%;
   background: #13191be8;
   color: #fff;
+  font-size: 11px;
   backdrop-filter: blur(8px);
   box-shadow: 0 5px 18px #0005;
   transition: scale 160ms ease, background 160ms ease;

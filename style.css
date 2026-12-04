@@ -134,7 +134,7 @@ body.studio[data-theme="dark"] { background:radial-gradient(ellipse at 64% -35%,
 .studio .sidebar-link.is-active > span:first-child { color:var(--studio-accent); }
 .studio .catalog-section { margin-top:26px; }
 .studio-heading { align-items:center; margin:clamp(18px,2.5vh,30px) 0 16px; }
-.studio-heading h1 { font-size:clamp(33px,4vw,52px); }
+.studio-heading h1 { font-size:clamp(29px,3vw,42px); }
 .studio-heading p,.studio-shelf .shelf-heading p { color:var(--studio-muted); margin:6px 0 0; font-size:13px; }
 .studio #search-form { background:var(--studio-surface); border:0; border-radius:var(--studio-radius); padding:7px; }
 .studio :is(#refresh-library,#search-form > button) { min-height:46px; padding-inline:clamp(14px,2vw,26px); font-size:14px; border-radius:var(--studio-radius); }
@@ -164,7 +164,7 @@ body.studio[data-theme="dark"] { background:radial-gradient(ellipse at 64% -35%,
 }
 .studio[data-theme] #search-form > button { background:var(--studio-accent); color:var(--studio-surface); font-weight:750; }
 .studio[data-theme] #search-form > button:hover { filter:brightness(1.08); }
-.studio[data-theme] #home-genres button[aria-pressed="true"] { color:var(--studio-accent); background:color-mix(in srgb,var(--studio-accent) 14%,var(--studio-surface)); }
+.studio[data-theme] #home-genres button[aria-pressed="true"] { color:var(--studio-surface); background:var(--studio-accent); border-color:var(--studio-accent); font-weight:750; }
 .studio .pack-back-button { min-height:35px; padding:7px 13px; font-size:12px; font-weight:650; }
 .studio .sample button.sample-play { position:relative; padding:0; border:0; border-radius:50%; background:#ffffff13; color:#edf1f4; transition:background .18s,transform .18s; }
 .studio[data-theme="light"] .sample button.sample-play { color:#26323c; background:#26344313; }
@@ -180,6 +180,7 @@ body.studio[data-theme="dark"] { background:radial-gradient(ellipse at 64% -35%,
 .studio .studio-shelf .shelf-heading { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:12px; }
 .studio-shelf-controls { display:flex; gap:6px; }
 .studio-shelf-controls button { font-size:17px; min-width:32px; padding:3px 8px; }
+.studio-shelf-controls button[data-step] { min-width:40px; min-height:40px; font-size:21px; border:1px solid var(--studio-border); }
 .studio .recent-list { grid-auto-columns:minmax(138px,174px); gap:12px; padding:2px 3px 8px; }
 .studio .recent-list .catalog-media { aspect-ratio:1; }
 .studio .catalog-card { border:1px solid var(--studio-border); background:var(--studio-surface); }
@@ -273,6 +274,16 @@ body.studio[data-theme="dark"] { background:radial-gradient(ellipse at 64% -35%,
 .studio .app-sidebar,.studio .topbar-destination,.studio .studio-shelf,.studio .catalog-card,.studio .pack-panel { border-color:transparent; }
 .studio .studio-shelf { margin:25px 0; padding:0; background:transparent; }
 .studio .recent-list { grid-auto-columns:minmax(174px,214px); padding:12px 6px 16px; gap:17px; }
+.studio .recent-list.can-scroll-right { mask-image:linear-gradient(to right,#000 calc(100% - 48px),transparent); }
+.studio .recent-list .catalog-pack-title { line-height:1.25; min-block-size:2.5em; }
+.studio .recent-list .catalog-meta { display:block; min-block-size:1.4em; line-height:1.4; color:var(--studio-muted); text-overflow:ellipsis; white-space:nowrap; overflow:hidden; }
+.studio .recent-list .catalog-card-body { min-height:0; justify-content:start; }
+#played-list { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,245px),1fr)); gap:8px; }
+.played-preview { display:grid; grid-template-columns:42px minmax(0,1fr) auto; align-items:center; gap:10px; min-width:0; padding:6px 12px 6px 6px; min-height:54px; border:1px solid var(--studio-border); border-radius:var(--studio-radius); background:var(--studio-surface); color:inherit; text-align:left; }
+.played-preview:hover { border-color:var(--studio-accent); }
+.played-cover { display:grid; place-items:center; width:42px; height:42px; border-radius:7px; object-fit:cover; }
+.played-name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:13px; font-weight:650; }
+.played-play { color:var(--studio-accent); font-size:12px; }
 .studio #favorite-list { grid-auto-columns:clamp(144px,10vw,176px); }
 .studio .catalog-list { grid-template-columns:repeat(auto-fill,minmax(185px,1fr)); gap:17px; }
 .studio .catalog-card { background:transparent; box-shadow:none; transition:transform .26s cubic-bezier(.2,.75,.28,1),background .2s,box-shadow .26s; }
