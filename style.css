@@ -19,6 +19,7 @@ body.studio.player-active .app-layout { height:calc(100dvh - 30px - var(--player
 #welcome .app-mark { width:52px; height:52px; border-radius:13px; }
 .topbar { justify-content:flex-end; }
 #notice:not(:empty) { position:fixed; z-index:25; right:24px; bottom:115px; max-width:min(540px,calc(100vw - 48px)); padding:12px 16px; background:#232433; color:#f4f1ff; border:1px solid #a78bfa70; border-radius:10px; overflow-wrap:anywhere; box-shadow:0 10px 30px #0005; }
+#notice button { margin-inline-start:10px; }
 #controls,.pagination { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin:12px 0; }
 #controls select { padding:8px 12px; border-radius:8px; border:0; background:#a78bfa15; color:inherit; }
 .pagination { justify-content:space-between; padding:0 14px 12px; }

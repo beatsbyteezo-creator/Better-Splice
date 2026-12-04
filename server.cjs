@@ -333,8 +333,9 @@ function getSamplePreview(sample, retry = true) {
   const key = sample.preview;
   if (previewCache.has(key)) return previewCache.get(key);
   if (previewCache.size >= 12) previewCache.delete(previewCache.keys().next().value);
+  const signal = AbortSignal.timeout(20000);
   const download = (async () => {
-    const response = await fetch(key, { redirect:'error', signal:AbortSignal.timeout(20000) });
+    const response = await fetch(key, {redirect:'error',signal});
     if (response.status === 403) {
       await response.body?.cancel();
       if (retry && sample.locator) {
@@ -347,7 +348,10 @@ function getSamplePreview(sample, retry = true) {
     const bytes = await body(response.body, 12 * 1024 * 1024);
     if (!bytes.length) throw new Error('O Splice retornou uma prévia vazia.');
     return bytes;
-  })();
+  })().catch(error => {
+    if (!signal.aborted && error.name !== 'TimeoutError') throw error;
+    throw Object.assign(new Error('A prévia demorou para carregar.'),{code:'PREVIEW_TIMEOUT'});
+  });
   previewCache.set(key, download);
   download.catch(() => {
     if (previewCache.get(key) === download) previewCache.delete(key);
@@ -707,6 +711,11 @@ const server = http.createServer(async (req, res) => {
   } catch (error) {
     if (res.destroyed) return;
     if (res.headersSent) { res.destroy(); return; }
+    if (error.code === 'PREVIEW_TIMEOUT') {
+      res.writeHead(504,{'Content-Type':'application/json; charset=utf-8'})
+        .end(JSON.stringify({error:error.message,code:error.code}));
+      return;
+    }
     res.writeHead(502,{ 'Content-Type':'application/json; charset=utf-8' }).end(JSON.stringify({error:error.message}));
   }
 });

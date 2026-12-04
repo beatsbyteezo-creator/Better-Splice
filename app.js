@@ -93,7 +93,11 @@ function renderPagination(nav,page,pages,go) {
   }
   return nav;
 }
-function notice(message = '') { $('#notice').textContent = message; }
+function notice(message = '', retry) {
+  const host = $('#notice');
+  host.textContent = message;
+  if (retry) host.append(button('Tentar novamente',retry,'destination-button'));
+}
 function loading(target, message) {
   const indicator = item('span','','studio-loader');
   const spinner = item('span','','sweep-line');
@@ -110,7 +114,7 @@ function dismissDownload() {
 }
 $('#dismiss-download-status').onclick = dismissDownload;
 $('#cancel-preview').onclick = () => activeDownload?.abort();
-function downloadStatus(message, cover, state) {
+function downloadStatus(message, cover, state, retry) {
   clearTimeout(downloadTimer);
   const toast = $('#download-status');
   const art = $('#download-artwork');
@@ -124,13 +128,29 @@ function downloadStatus(message, cover, state) {
   toast.setAttribute('aria-busy',String(state === 'downloading'));
   progress.classList.toggle('hidden',state !== 'downloading');
   $('#cancel-preview').classList.toggle('hidden',state !== 'downloading');
-  if (state !== 'downloading') downloadTimer = setTimeout(dismissDownload,3600);
+  const retryButton = $('#retry-preview-download');
+  retryButton.classList.toggle('hidden',!retry);
+  retryButton.onclick = retry || null;
+  if (state !== 'downloading' && !retry) downloadTimer = setTimeout(dismissDownload,3600);
+}
+async function responseError(response) {
+  const data = await response.json().catch(() => ({}));
+  return Object.assign(new Error(data.error || 'O conteúdo está indisponível.'),{code:data.code});
 }
 async function api(route, options) {
   const response = await fetch('/api/' + route, options);
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data.error || 'O conteúdo está indisponível.');
-  return data;
+  if (!response.ok) throw await responseError(response);
+  return response.json().catch(() => ({}));
+}
+const previewRetryMessage = 'A prévia demorou para carregar. Tentando novamente…';
+async function withPreviewRetry(load, onRetry, signal) {
+  try { return await load(); }
+  catch (error) {
+    signal.throwIfAborted();
+    if (error.code !== 'PREVIEW_TIMEOUT') throw error;
+    onRetry();
+    return load();
+  }
 }
 function show(name, active) {
   const sequence = ++request;
@@ -673,12 +693,9 @@ async function decodeWave(bytes) {
   const max = Math.max(...values) || 1;
   return {values:values.map(value => value / max),duration:decoded.duration};
 }
-function loadPreviewWave(url) {
+function loadPreviewWave(url, bytes) {
   if (previewWaves.has(url)) return previewWaves.get(url);
-  const pending = fetch(url).then(response => {
-    if (!response.ok) throw new Error('Prévia indisponível.');
-    return response.arrayBuffer();
-  }).then(decodeWave);
+  const pending = decodeWave(bytes);
   if (previewWaves.size >= 24) previewWaves.delete(previewWaves.keys().next().value);
   previewWaves.set(url,pending);
   pending.catch(() => { if (previewWaves.get(url) === pending) previewWaves.delete(url); });
@@ -790,18 +807,20 @@ function advanceWave() {
   if (!audio.paused && !audio.ended) waveFrame = requestAnimationFrame(advanceWave);
 }
 function attemptPlay() {
+  const source = audio.src;
   dock.classList.add('is-buffering');
   audio.play().catch(error => {
-    if (error.name !== 'AbortError') {
+    if (error.name !== 'AbortError' && audio.src === source) {
       dock.classList.remove('is-buffering');
       notice('O player do app não conseguiu tocar esta prévia.');
     }
   });
 }
 function playSample(sample, pack, queue) {
-  const samePreview = !sample.packPreview && !playingSample?.packPreview && playingSample?.id === sample.id && Boolean(audio.src);
-  if (samePreview && !audio.paused) { audio.pause(); return; }
-  const url = samePreview ? audio.src : new URL('/api/' + itemRoute('preview',sample),location.href).href;
+  const samePreview = !sample.packPreview && !playingSample?.packPreview && playingSample?.id === sample.id;
+  if (samePreview) { togglePlayer(); return; }
+  notice();
+  resetSampleAudio();
   resetPackAudio();
   if (queue) playerSamples = queue;
   playerPack = pack;
@@ -817,34 +836,72 @@ function playSample(sample, pack, queue) {
   if (pack.image) image.src = pack.image;
   dock.classList.remove('hidden');
   document.body.classList.add('player-active');
-  if (!samePreview) {
-    peaks = [];
-    catalogPeaks = undefined;
-    waveDuration = 0;
-  }
-  waveLoading = !peaks.length;
-  if (!sample.packPreview && audio.src !== url) audio.src = url;
+  peaks = [];
+  catalogPeaks = undefined;
+  waveDuration = 0;
+  waveLoading = true;
   paintPlayerWave();
   if (sample.packPreview) loadPackAudio(sample);
-  else {
+  else loadSampleAudio(sample);
+}
+let sampleRequest;
+let sampleObjectUrl;
+function resetSampleAudio() {
+  sampleRequest?.abort();
+  if (sampleObjectUrl) URL.revokeObjectURL(sampleObjectUrl);
+  sampleObjectUrl = undefined;
+  audio.pause();
+  audio.removeAttribute('src');
+  audio.load();
+}
+async function loadSampleAudio(sample) {
+  if (playingSample !== sample) return;
+  if (sampleRequest && !sampleRequest.signal.aborted) return;
+  const job = new AbortController();
+  sampleRequest = job;
+  const {signal} = job;
+  const url = '/api/' + itemRoute('preview',sample);
+  const subtitle = $('#bottom-player-subtitle');
+  const label = sample.packName || playerPack.name;
+  notice();
+  subtitle.textContent = 'Carregando prévia…';
+  waveLoading = true;
+  dock.classList.add('is-buffering');
+  paintPlayerWave();
+  if (sample.waveform) loadWave(sample).then(values => {
+    if (!signal.aborted && playingSample === sample && !peaks.length) {
+      catalogPeaks = values;
+      paintPlayerWave();
+    }
+  }).catch(() => {});
+  try {
+    const bytes = await withPreviewRetry(async () => {
+      const response = await fetch(url,{signal});
+      if (!response.ok) throw await responseError(response);
+      return response.arrayBuffer();
+    },() => { subtitle.textContent = previewRetryMessage; },signal);
+    signal.throwIfAborted();
+    sampleObjectUrl = URL.createObjectURL(new Blob([bytes],{type:'audio/mpeg'}));
+    audio.src = sampleObjectUrl;
+    subtitle.textContent = label;
     attemptPlay();
-    if (!peaks.length && sample.waveform) loadWave(sample).then(values => {
-      if (playingSample === sample && audio.src === url && !peaks.length) {
-        catalogPeaks = values;
-        paintPlayerWave();
-      }
-    }).catch(() => {});
-    loadPreviewWave(url).then(wave => {
-      if (playingSample === sample && audio.src === url) {
-        peaks = wave.values;
-        waveDuration = wave.duration;
-      }
-    }).catch(() => {}).finally(() => {
-      if (playingSample === sample && audio.src === url) {
-        waveLoading = false;
-        paintPlayerWave();
-      }
-    });
+    const wave = await loadPreviewWave(url,bytes).catch(() => null);
+    if (!signal.aborted && wave) {
+      peaks = wave.values;
+      waveDuration = wave.duration;
+    }
+  } catch (error) {
+    if (!signal.aborted) {
+      subtitle.textContent = label;
+      dock.classList.remove('is-buffering');
+      notice(error.message,() => loadSampleAudio(sample));
+    }
+  } finally {
+    if (sampleRequest === job) {
+      sampleRequest = undefined;
+      waveLoading = false;
+      paintPlayerWave();
+    }
   }
 }
 let packRequest;
@@ -910,6 +967,7 @@ async function loadPackAudio(sample) {
 function togglePlayer() {
   if (audio.paused) {
     if (playingSample?.packPreview && !packObjectUrl) loadPackAudio(playingSample);
+    else if (playingSample && !playingSample.packPreview && !sampleObjectUrl) loadSampleAudio(playingSample);
     else attemptPlay();
   } else audio.pause();
 }
@@ -922,6 +980,11 @@ function playPackPreview(pack) {
   playSample(preview,pack,[preview]);
 }
 window.betterSplice?.onWindowAudioPause(() => {
+  if (sampleRequest && !sampleObjectUrl) {
+    sampleRequest.abort();
+    $('#bottom-player-subtitle').textContent = playingSample.packName || playerPack.name;
+    dock.classList.remove('is-buffering');
+  }
   if (packRequest && !packObjectUrl) {
     resetPackAudio();
     waveLoading = false;
@@ -1111,9 +1174,8 @@ function fileRow(sample, pack, queue, {showCover = true} = {}) {
       if (!response.ok) throw new Error('Prévia indisponível.');
     }));
   }
-  if (sample.hasPreview) actions.append(button('Baixar MP3',async event => {
+  async function downloadPreview() {
     if (activeDownload) { notice('Aguarde o download atual ou cancele para baixar outro sample.'); return; }
-    const control = event.currentTarget;
     const job = new AbortController();
     activeDownload = job;
     notice();
@@ -1122,19 +1184,24 @@ function fileRow(sample, pack, queue, {showCover = true} = {}) {
     control.textContent = 'Baixando…';
     downloadStatus('Baixando ' + sample.name + '…',pack.image,'downloading');
     try {
-      const saved = await api(itemRoute('save-preview',sample),{method:'POST',signal:job.signal});
+      const options = {method:'POST',signal:job.signal};
+      const saved = await withPreviewRetry(() => api(itemRoute('save-preview',sample),options),
+        () => downloadStatus(previewRetryMessage,pack.image,'downloading'),job.signal);
       if (saved.entry) applyLibrary({...library,history:[saved.entry,...library.history]});
       if (activeView === 'preferences') renderHistory();
       downloadStatus('MP3 salvo em ' + saved.file,pack.image,'saved');
       playNotificationBubble();
     } catch (error) {
-      downloadStatus(error.name === 'AbortError' ? 'Download cancelado.' : error.message,pack.image,'error');
+      const retry = error.code === 'PREVIEW_TIMEOUT' ? downloadPreview : undefined;
+      downloadStatus(error.name === 'AbortError' ? 'Download cancelado.' : error.message,pack.image,'error',retry);
     } finally {
       activeDownload = null;
       control.disabled = false;
       control.textContent = 'Baixar MP3';
     }
-  },'sample-download'));
+  }
+  const control = button('Baixar MP3',downloadPreview,'sample-download');
+  if (sample.hasPreview) actions.append(control);
   row.append(actions);
   return row;
 }

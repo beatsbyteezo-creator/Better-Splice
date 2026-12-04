@@ -1,4 +1,10 @@
-# Better Splice 1.3.0
+# Better Splice 1.3.1
+
+- A reprodução e o download de prévias de samples tentam novamente uma vez se o áudio demorar para chegar.
+- Se a segunda tentativa falhar, o app mostra um aviso em português e oferece o botão Tentar novamente.
+- O player e a forma de onda da prévia usam o mesmo MP3 baixado.
+
+## 1.3.0
 
 - Ao sair de um pack, o app interrompe a busca por novas páginas que não estão mais em uso.
 - A troca de página é preservada quando os filtros do pack terminam de carregar durante a navegação.
