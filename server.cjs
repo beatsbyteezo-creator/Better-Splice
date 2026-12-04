@@ -35,6 +35,7 @@ const types = { '/': ['index.html','text/html'], '/app.js': ['app.js','text/java
 types['/update-ui.js'] = ['update-ui.js','text/javascript'];
 types['/assets/inter.woff2'] = ['assets/inter.woff2','font/woff2'];
 types['/assets/inter-tight.woff2'] = ['assets/inter-tight.woff2','font/woff2'];
+types['/waveform.js'] = ['waveform.js','text/javascript'];
 
 function remember(map, limit, record) {
   map.delete(record.id);
@@ -380,6 +381,15 @@ async function writeJson(file, state) {
   }
 }
 
+function waveformPeakFile() {
+  return path.join(path.dirname(preferences),'waveform-peaks.json');
+}
+async function readWaveformPeaks(file) {
+  const stored = await fs.readFile(file,'utf8').then(JSON.parse).catch(() => ({}));
+  return stored && typeof stored === 'object' && !Array.isArray(stored) ? stored : {};
+}
+const waveformCacheKey = /^sample:[\w-]{1,128}\|384$/;
+
 async function readJson(file, defaults, valid) {
   let contents;
   try { contents = await fs.readFile(file,'utf8'); }
@@ -537,6 +547,23 @@ const server = http.createServer(async (req, res) => {
   res.setHeader('X-Content-Type-Options','nosniff');
   try {
     if (req.method === 'POST' && req.headers.origin === local) {
+      if (url.pathname === '/api/waveform-peaks') {
+        const {key,peaks} = JSON.parse(await body(req,8192));
+        if (typeof key !== 'string' || !waveformCacheKey.test(key) || !Array.isArray(peaks) ||
+            peaks.length !== 384 || !peaks.every(value => Number.isFinite(value) && value >= 0 && value <= 1)) {
+          res.writeHead(400).end(); return;
+        }
+        const file = waveformPeakFile();
+        await withFile(file,async () => {
+          const entries = await readWaveformPeaks(file);
+          delete entries[key];
+          entries[key] = peaks;
+          for (const oldest of Object.keys(entries).slice(0,-160)) delete entries[oldest];
+          await writeJson(file,entries);
+        });
+        json(res,{saved:true});
+        return;
+      }
       if (url.pathname === '/api/volume') {
         const { volume } = JSON.parse(await body(req,512));
         if (!Number.isFinite(volume) || volume < 0 || volume > 1) throw new Error('Volume inválido.');
@@ -593,6 +620,15 @@ const server = http.createServer(async (req, res) => {
       }
     }
     if (req.method !== 'GET') { res.writeHead(405).end(); return; }
+    if (url.pathname === '/api/waveform-peaks') {
+      const key = url.searchParams.get('key');
+      if (!key || !waveformCacheKey.test(key)) { res.writeHead(400).end(); return; }
+      const entries = await readWaveformPeaks(waveformPeakFile());
+      const peaks = entries[key];
+      json(res,Array.isArray(peaks) && peaks.length === 384 &&
+        peaks.every(value => Number.isFinite(value) && value >= 0 && value <= 1) ? peaks : null);
+      return;
+    }
     if (url.pathname === '/api/settings') { json(res,{ folder:await folder() }); return; }
     if (url.pathname === '/api/library') { json(res,await readLibrary()); return; }
     if (['/api/favorite-sample','/api/recent-sample'].includes(url.pathname)) {

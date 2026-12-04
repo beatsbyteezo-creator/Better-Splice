@@ -4,7 +4,7 @@ module.exports = {
   directories: { output: 'release' },
   files: [
     'desktop.cjs', 'server.cjs', 'updater.cjs', 'preload.cjs', 'index.html', 'app.js',
-    'notification.js', 'update-ui.js', 'style.css', 'wavs-ui.css', 'assets/**/*'
+    'notification.js', 'update-ui.js', 'waveform.js', 'style.css', 'wavs-ui.css', 'assets/**/*'
   ],
   win: { icon: 'assets/better-splice.ico', target: 'nsis' },
   nsis: {

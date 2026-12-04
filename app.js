@@ -10,10 +10,9 @@ const playerToggle = $('#bottom-player-toggle');
 let playerSamples = [];
 let playerPack;
 let playingSample;
-let peaks = [];
-let catalogPeaks;
+let pendingRowSeek;
 let waveLoading = false;
-let waveDuration = 0;
+let dockWave;
 let downloadTimer;
 let activeDownload;
 let searchTerm = '';
@@ -36,9 +35,8 @@ const recentRefreshInterval = 60000;
 let lastRecentCheck = 0;
 let recentCheckRunning = false;
 let previewWarmTimer;
-const waveSeries = new Map();
-const previewWaves = new Map();
-const waveLayers = new WeakMap();
+const waveStyle = {played:'#5eead4',idle:'rgba(184,197,207,.56)',bars:384,barWidth:2,gap:1};
+const emptyWave = [.08];
 let waveFrame;
 let paintedRow;
 
@@ -145,6 +143,10 @@ async function api(route, options) {
   if (!response.ok) throw await responseError(response);
   return response.json().catch(() => ({}));
 }
+RealWaveform.setCache({
+  read: key => api('waveform-peaks?' + new URLSearchParams({key})),
+  write: (key,peaks) => api('waveform-peaks',{method:'POST',body:JSON.stringify({key,peaks})})
+});
 const previewRetryMessage = 'A prévia demorou para carregar. Tentando novamente…';
 async function withPreviewRetry(load, onRetry, signal) {
   try { return await load(); }
@@ -417,7 +419,7 @@ async function openPage(page, refresh = false) {
   const showPlaceholders = !sameCatalog || current.page !== page;
   if (showPlaceholders) showPackPlaceholders($('#grid'));
   const results = $('#search-results');
-  for (const wave of results.querySelectorAll('canvas')) visibleWaves.unobserve(wave);
+  destroyRowWaves(results);
   results.replaceChildren();
   results.hidden = true;
   $('#controls').hidden = false;
@@ -479,7 +481,7 @@ async function runSearch(page = 1, refresh = false) {
   results.hidden = false;
   if (results.dataset.query !== key) {
     samplePage = 1;
-    for (const wave of results.querySelectorAll('canvas')) visibleWaves.unobserve(wave);
+    destroyRowWaves(results);
     results.replaceChildren();
   }
   loading($('#status'),'Buscando samples para “' + term + '”…');
@@ -496,7 +498,7 @@ async function runSearch(page = 1, refresh = false) {
     official.href = data.official;
     official.target = '_blank';
     official.rel = 'noopener';
-    for (const wave of results.querySelectorAll('canvas')) visibleWaves.unobserve(wave);
+    destroyRowWaves(results);
     results.replaceChildren(list);
     results.dataset.query = key;
     samplePage = page;
@@ -662,145 +664,34 @@ function finishLoading(status) {
   status.setAttribute('aria-busy','false');
   $('#library').classList.remove('page-loading');
 }
-const visibleWaves = new IntersectionObserver(entries => {
-  for (const entry of entries) {
-    if (!entry.isIntersecting) continue;
-    const canvas = entry.target;
-    visibleWaves.unobserve(canvas);
-    loadWave(canvas.sample).then(values => {
-      canvas.waveValues = values;
-      if (canvas.dataset.id === playingSample?.id) paintPlayerWave();
-      else drawWave(canvas,canvas.previewWaveValues || values,0);
-    }).catch(() => {
-      if (canvas.dataset.id !== playingSample?.id && !canvas.previewWaveValues) drawWave(canvas,[],0);
-    });
-  }
-});
-function loadWave(sample) {
-  const {id} = sample;
-  if (waveSeries.has(id)) return waveSeries.get(id);
-  const pending = api(itemRoute('wave',sample));
-  if (waveSeries.size >= 160) waveSeries.delete(waveSeries.keys().next().value);
-  waveSeries.set(id,pending);
-  pending.catch(() => { if (waveSeries.get(id) === pending) waveSeries.delete(id); });
-  return pending;
-}
-async function decodeWave(bytes) {
-  const decoder = new OfflineAudioContext(1,1,12000);
-  const decoded = await decoder.decodeAudioData(bytes);
-  const channels = Array.from({length:decoded.numberOfChannels},(_,index) => decoded.getChannelData(index));
-  const bins = Math.min(1024,decoded.length);
-  const values = Array.from({length:bins},(_,index) => {
-    const start = Math.floor(index * decoded.length / bins);
-    const end = Math.floor((index + 1) * decoded.length / bins);
-    let peak = 0;
-    for (const channel of channels) {
-      for (let i = start; i < end; i++) peak = Math.max(peak,Math.abs(channel[i]));
-    }
-    return peak;
-  });
-  const max = Math.max(...values) || 1;
-  return {values:values.map(value => value / max),duration:decoded.duration};
-}
-function loadPreviewWave(url, bytes) {
-  if (previewWaves.has(url)) return previewWaves.get(url);
-  const pending = decodeWave(bytes);
-  if (previewWaves.size >= 24) previewWaves.delete(previewWaves.keys().next().value);
-  previewWaves.set(url,pending);
-  pending.catch(() => { if (previewWaves.get(url) === pending) previewWaves.delete(url); });
-  return pending;
-}
-function drawWave(canvas, values, progress) {
-  const width = canvas.clientWidth;
-  const height = canvas.clientHeight;
-  if (!width || !height) return;
-  const density = window.devicePixelRatio || 1;
-  const pixelWidth = Math.round(width * density), pixelHeight = Math.round(height * density);
-  const position = Math.round(pixelWidth * progress);
-  const light = document.body.dataset.theme === 'light';
-  let layers = waveLayers.get(canvas);
-  if (!layers || layers.values !== values || layers.width !== width || layers.height !== height ||
-      layers.density !== density || layers.light !== light) {
-    const mid = height / 2;
-    const shape = new Path2D();
-    if (values.length) {
-      const count = Math.max(2,Math.min(values.length,Math.floor(width / 2)));
-      const step = width / count;
-      for (let index = 0; index < count; index++) {
-        const start = Math.floor(index * values.length / count);
-        const end = Math.max(start + 1,Math.floor((index + 1) * values.length / count));
-        let amplitude = 0;
-        for (let i = start; i < end; i++) amplitude = Math.max(amplitude,values[i] || 0);
-        const half = Math.max(.6,amplitude * (mid - 2));
-        const bar = Math.max(.6,step * .76);
-        shape.roundRect(index * step,mid - half,bar,half * 2,Math.min(bar / 2,.8));
-      }
-    } else {
-      shape.rect(0,mid - 1,width,2);
-    }
-    function raster(color) {
-      const layer = document.createElement('canvas');
-      layer.width = pixelWidth;
-      layer.height = pixelHeight;
-      const context = layer.getContext('2d');
-      context.scale(density,density);
-      context.fillStyle = color;
-      context.fill(shape);
-      return layer;
-    }
-    layers = {values,width,height,density,light,position:-1,
-      idle:raster(light ? '#798991' : '#87939c'),
-      played:null,raster};
-    waveLayers.set(canvas,layers);
-  }
-  if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) {
-    canvas.width = pixelWidth;
-    canvas.height = pixelHeight;
-    layers.position = -1;
-  }
-  if (layers.position === position) return;
-  layers.position = position;
-  const context = canvas.getContext('2d');
-  context.clearRect(0,0,pixelWidth,pixelHeight);
-  if (position < pixelWidth) {
-    const rest = pixelWidth - position;
-    context.drawImage(layers.idle,position,0,rest,pixelHeight,position,0,rest,pixelHeight);
-  }
-  if (position > 0) {
-    layers.played ??= layers.raster(light ? '#263840' : '#e5e7eb');
-    context.drawImage(layers.played,0,0,position,pixelHeight,0,0,position,pixelHeight);
-    const inset = Math.round(3 * density);
-    context.globalAlpha = Math.min(1,(pixelWidth - position) / Math.max(1,8 * density));
-    context.fillStyle = light ? '#263840' : '#f8f9fb';
-    context.fillRect(position - 1,inset,Math.max(1,density),Math.max(0,pixelHeight - 2 * inset));
-    context.globalAlpha = 1;
-  }
+function destroyRowWaves(container) {
+  for (const canvas of container.querySelectorAll('.sample-waveform')) canvas.realWave?.destroy();
 }
 function playerDuration() {
-  if (waveDuration) return waveDuration;
   return Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : (playingSample?.duration || 0) / 1000;
+}
+function playerRow(sample) {
+  const scope = activeView === 'details' ? $('#details') : activeView === 'library' ? $('#search-results') : null;
+  return sample && scope?.querySelector('canvas[data-id="' + CSS.escape(sample.id) + '"]');
+}
+function showDockWave(sample,file) {
+  dockWave?.destroy();
+  dockWave = RealWaveform.create(playerWave,'',{
+    ...waveStyle,cacheKey:(sample.packPreview ? 'pack:' : 'sample:') + sample.id,
+    loadBytes:() => file.arrayBuffer()
+  });
 }
 function paintPlayerWave() {
   if (dock.classList.contains('hidden')) return;
   const duration = playerDuration();
-  const elapsed = duration ? (audio.ended ? duration : Math.min(audio.currentTime,duration)) : audio.currentTime;
+  const elapsed = !audio.src ? 0 : duration ? (audio.ended ? duration : Math.min(audio.currentTime,duration)) : audio.currentTime;
   const progress = duration ? elapsed / duration : 0;
-  const scope = activeView === 'details' ? $('#details') : $('#search-results');
-  const row = playingSample && scope.querySelector('canvas[data-id="' + CSS.escape(playingSample.id) + '"]');
-  const visiblePeaks = peaks.length ? peaks : catalogPeaks || row?.waveValues || peaks;
-  const waveProgress = !peaks.length && visiblePeaks.length ? 0 : progress;
-  const placeholder = waveLoading && !visiblePeaks.length;
-  playerWave.classList.toggle('is-wave-loading',placeholder);
-  drawWave(playerWave,visiblePeaks,waveProgress);
-  if (paintedRow?.isConnected && paintedRow !== row) {
-    paintedRow.classList.remove('is-wave-loading');
-    drawWave(paintedRow,paintedRow.previewWaveValues || paintedRow.waveValues || [],0);
-  }
-  if (row) {
-    if (peaks.length) row.previewWaveValues = peaks;
-    row.classList.toggle('is-wave-loading',placeholder);
-    drawWave(row,visiblePeaks,waveProgress);
-  }
+  const row = playerRow(playingSample);
+  playerWave.classList.toggle('is-wave-loading',waveLoading && !dockWave);
+  if (dockWave) dockWave.setProgress(progress);
+  else RealWaveform.draw(playerWave,emptyWave,0,waveStyle);
+  if (paintedRow !== row) setRowProgress(paintedRow,0);
+  setRowProgress(row,progress);
   paintedRow = row;
   const time = seconds => Math.floor(seconds / 60) + ':' + String(Math.floor(seconds % 60)).padStart(2,'0') +
     (duration > 0 && duration < 10 ? ',' + Math.floor((seconds % 1) * 10) : '');
@@ -825,7 +716,7 @@ function attemptPlay() {
     }
   });
 }
-function playSample(sample, pack, queue) {
+function playSample(sample, pack, queue, startAt) {
   const samePreview = !sample.packPreview && !playingSample?.packPreview && playingSample?.id === sample.id;
   if (samePreview) { togglePlayer(); return; }
   notice();
@@ -834,6 +725,7 @@ function playSample(sample, pack, queue) {
   if (queue) playerSamples = queue;
   playerPack = pack;
   playingSample = sample;
+  pendingRowSeek = startAt;
   const index = playerSamples.findIndex(entry => entry.id === sample.id);
   $('#bottom-player-previous').disabled = index <= 0;
   $('#bottom-player-next').disabled = index < 0 || index >= playerSamples.length - 1;
@@ -845,9 +737,8 @@ function playSample(sample, pack, queue) {
   if (pack.image) image.src = pack.image;
   dock.classList.remove('hidden');
   document.body.classList.add('player-active');
-  peaks = [];
-  catalogPeaks = undefined;
-  waveDuration = 0;
+  dockWave?.destroy();
+  dockWave = undefined;
   waveLoading = true;
   paintPlayerWave();
   if (sample.packPreview) loadPackAudio(sample);
@@ -877,12 +768,6 @@ async function loadSampleAudio(sample) {
   waveLoading = true;
   dock.classList.add('is-buffering');
   paintPlayerWave();
-  if (sample.waveform) loadWave(sample).then(values => {
-    if (!signal.aborted && playingSample === sample && !peaks.length) {
-      catalogPeaks = values;
-      paintPlayerWave();
-    }
-  }).catch(() => {});
   try {
     const bytes = await withPreviewRetry(async () => {
       const response = await fetch(url,{signal});
@@ -890,15 +775,12 @@ async function loadSampleAudio(sample) {
       return response.arrayBuffer();
     },() => { subtitle.textContent = previewRetryMessage; },signal);
     signal.throwIfAborted();
-    sampleObjectUrl = URL.createObjectURL(new Blob([bytes],{type:'audio/mpeg'}));
+    const file = new Blob([bytes],{type:'audio/mpeg'});
+    sampleObjectUrl = URL.createObjectURL(file);
     audio.src = sampleObjectUrl;
+    showDockWave(sample,file);
     subtitle.textContent = label;
     attemptPlay();
-    const wave = await loadPreviewWave(url,bytes).catch(() => null);
-    if (!signal.aborted && wave) {
-      peaks = wave.values;
-      waveDuration = wave.duration;
-    }
   } catch (error) {
     if (!signal.aborted) {
       subtitle.textContent = label;
@@ -954,12 +836,8 @@ async function loadPackAudio(sample) {
     subtitle.textContent = 'Prévia do pack · ' + playerPack.maker;
     packObjectUrl = URL.createObjectURL(file);
     audio.src = packObjectUrl;
+    showDockWave(sample,file);
     attemptPlay();
-    const wave = await decodeWave(await file.arrayBuffer());
-    if (request.signal.aborted || playingSample !== sample) return;
-    peaks = wave.values;
-    waveDuration = wave.duration;
-    paintPlayerWave();
   } catch {
     if (!request.signal.aborted && !packObjectUrl) {
       dock.classList.remove('is-buffering');
@@ -1036,9 +914,26 @@ volume.onchange = () => {
 };
 updateVolume();
 function seek(seconds) {
-  if (!Number.isFinite(audio.duration)) return;
-  audio.currentTime = Math.max(0,Math.min(audio.duration,playerDuration(),seconds));
+  if (!Number.isFinite(audio.duration) || !Number.isFinite(seconds)) return;
+  audio.currentTime = Math.max(0,Math.min(audio.duration,seconds));
   paintPlayerWave();
+}
+function setRowProgress(row,progress) {
+  if (!row?.realWave) return;
+  row.realWave.setProgress(progress);
+  const percent = String(Math.round(progress * 100));
+  if (row.getAttribute('aria-valuenow') !== percent) row.setAttribute('aria-valuenow',percent);
+}
+function seekSampleRow(sample,pack,queue,position) {
+  if (playingSample?.packPreview || playingSample?.id !== sample.id) {
+    playSample(sample,pack,queue,position);
+  } else if (sampleObjectUrl && Number.isFinite(audio.duration) && audio.duration > 0) {
+    pendingRowSeek = undefined;
+    seek(position * audio.duration);
+  } else {
+    pendingRowSeek = position;
+    if (!sampleObjectUrl) loadSampleAudio(playingSample);
+  }
 }
 playerWave.onclick = event => {
   const rect = playerWave.getBoundingClientRect();
@@ -1051,7 +946,17 @@ playerWave.onkeydown = event => {
   seek(positions[event.key]);
 };
 new ResizeObserver(paintPlayerWave).observe(playerWave);
-for (const event of ['loadedmetadata','emptied','seeking','seeked']) audio.addEventListener(event,paintPlayerWave);
+audio.addEventListener('loadedmetadata',() => {
+  if (pendingRowSeek == null || !sampleObjectUrl || audio.src !== sampleObjectUrl ||
+      !Number.isFinite(audio.duration) || audio.duration <= 0) {
+    paintPlayerWave();
+    return;
+  }
+  const position = pendingRowSeek;
+  pendingRowSeek = undefined;
+  seek(position * audio.duration);
+});
+for (const event of ['emptied','seeking','seeked']) audio.addEventListener(event,paintPlayerWave);
 audio.addEventListener('timeupdate',() => { if (waveFrame == null) paintPlayerWave(); });
 audio.addEventListener('playing',() => {
   if (waveFrame === undefined || waveFrame === null) advanceWave();
@@ -1158,11 +1063,28 @@ function fileRow(sample, pack, queue, {showCover = true} = {}) {
   wave.width = 288;
   wave.height = 40;
   wave.dataset.id = sample.id;
-  wave.sample = sample;
   wave.setAttribute('aria-label','Forma de onda de ' + sample.name);
   const waveWrap = item('div','','sample-waveform-wrap');
-  if (sample.waveform || sample.hasPreview) waveWrap.append(wave);
-  if (sample.waveform) visibleWaves.observe(wave);
+  if (sample.hasPreview) {
+    waveWrap.append(wave);
+    wave.tabIndex = 0;
+    wave.setAttribute('role','slider');
+    wave.setAttribute('aria-valuemin','0');
+    wave.setAttribute('aria-valuemax','100');
+    wave.setAttribute('aria-valuenow','0');
+    const move = position => seekSampleRow(sample,pack,queue,position);
+    wave.realWave = RealWaveform.create(wave,'/api/' + itemRoute('preview',sample),{
+      ...waveStyle,cacheKey:'sample:' + sample.id,onSeek:move
+    });
+    wave.onkeydown = event => {
+      const current = Number(wave.getAttribute('aria-valuenow')) / 100;
+      const positions = {Home:0,End:1,ArrowLeft:current - .05,ArrowDown:current - .05,
+        ArrowRight:current + .05,ArrowUp:current + .05};
+      if (!Object.hasOwn(positions,event.key)) return;
+      event.preventDefault();
+      move(Math.max(0,Math.min(1,positions[event.key])));
+    };
+  }
   if (playingSample?.id === sample.id) queueMicrotask(paintPlayerWave);
   const title = item('div','','sample-content');
   const metadata = item('div','','sample-details');
@@ -1347,7 +1269,7 @@ function packSampleFilters(files,taxonomies,state,render,toolbar) {
 async function openPack(pack) {
   if (activeView !== 'details') packReturn = {view:activeView,sidebar:activeSidebar,scroll:$('.shell').scrollTop,focus:document.activeElement};
   const details = $('#details');
-  for (const wave of details.querySelectorAll('canvas')) visibleWaves.unobserve(wave);
+  destroyRowWaves(details);
   const id = show('details','browse');
   packLoad = new AbortController();
   const options = {signal:packLoad.signal};
@@ -1444,7 +1366,7 @@ async function openPack(pack) {
       page = Math.min(next,Math.max(1,pages));
       const visible = index ? files.slice((page - 1) * pageSize,page * pageSize) : files;
       const queue = visible.filter(sample => sample.hasPreview);
-      for (const wave of list.querySelectorAll('canvas')) visibleWaves.unobserve(wave);
+      destroyRowWaves(list);
       list.replaceChildren(...visible.map(sample => fileRow(sample,pack,queue,{showCover:false})));
       if (!visible.length) list.append(item('p','Nenhum sample encontrado.','pack-filter-progress'));
       status.textContent = index ? number.format(files.length) +

@@ -1,4 +1,10 @@
-# Better Splice 1.3.2
+# Better Splice 1.3.3
+
+- As formas de onda das linhas e do player inferior são calculadas do MP3 da prévia. O trecho já tocado fica em verde-água.
+- Clicar na onda avança para o ponto escolhido. Ao selecionar outro sample pela onda, a reprodução começa naquela posição.
+- O desenho permanece estável durante a reprodução, e o cache das ondas dos samples é reaproveitado entre sessões.
+
+## 1.3.2
 
 - O Início mostra até oito prévias de packs e samples tocadas recentemente e guarda a lista entre sessões.
 - Os carrosséis têm títulos alinhados, setas maiores e borda esmaecida quando há mais cards. O botão de play ocupa menos espaço na arte.

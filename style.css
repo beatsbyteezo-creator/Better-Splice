@@ -325,6 +325,7 @@ body.studio .pack-description { display:-webkit-box; -webkit-box-orient:vertical
 .studio #details .sample-content { grid-area:1 / 2; }
 .studio #details .sample-waveform-wrap { grid-area:1 / 3; min-width:0; height:38px; }
 .studio #details .sample-waveform { width:100%; height:100%; }
+.studio .sample-waveform:focus-visible { outline:2px solid var(--studio-accent); outline-offset:1px; }
 .studio #details .sample-actions { grid-area:1 / 4; }
 @media (max-width:760px) {
   .studio #details .sample { grid-template-columns:36px minmax(0,1fr) auto; grid-template-rows:auto 32px; gap:5px 8px; }
