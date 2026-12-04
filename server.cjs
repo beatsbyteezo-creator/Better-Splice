@@ -26,6 +26,7 @@ const packPages = new Map();
 const samples = new Map();
 const catalogLimit = 2000;
 const sampleLimit = 10000;
+const recentPreviewLimit = 4;
 const referenceKey = randomBytes(32);
 const previewCache = new Map();
 const samplePreviewPattern = /^\/audio_samples\/[a-f0-9]{64}(?:-scrambled)?\/[a-f0-9]{64}\.mp3$/i;
@@ -434,7 +435,9 @@ async function readLibraryFile(file) {
     (state.favorites == null || Array.isArray(state.favorites)) &&
     (state.history == null || Array.isArray(state.history)));
   return { volume:state.volume ?? .35, favorites:state.favorites || [], history:state.history || [],
-    recentPreviews:Array.isArray(state.recentPreviews) ? state.recentPreviews : [] };
+    recentPreviews:Array.isArray(state.recentPreviews)
+      ? state.recentPreviews.filter(entry => entry?.pack || entry?.sample).slice(0,recentPreviewLimit)
+      : [] };
 }
 
 function readLibrary() {
@@ -601,7 +604,8 @@ const server = http.createServer(async (req, res) => {
         const {preview,locator,...sample} = source;
         const entry = type === 'pack' ? {type,id,pack:source} : {type,id,sample,locator};
         const state = await updateLibrary(library => {
-          library.recentPreviews = [entry,...library.recentPreviews.filter(item => item && (item.type !== type || item.id !== id))].slice(0,8);
+          library.recentPreviews = [entry,...library.recentPreviews.filter(item => item.type !== type || item.id !== id)]
+            .slice(0,recentPreviewLimit);
         });
         json(res,state.recentPreviews);
         return;

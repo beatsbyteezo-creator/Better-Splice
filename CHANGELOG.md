@@ -1,4 +1,8 @@
-# Better Splice 1.3.4
+# Better Splice 1.3.5
+
+- A seção Tocados recentemente mostra até quatro prévias e mantém as mais novas no topo.
+
+## 1.3.4
 
 - O trecho tocado das formas de onda aparece em branco frio no tema escuro e em cinza frio no tema claro, tanto nas linhas de samples quanto no player inferior.
 
