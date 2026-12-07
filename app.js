@@ -119,7 +119,7 @@ function dismissDownload() {
 }
 $('#dismiss-download-status').onclick = dismissDownload;
 $('#cancel-preview').onclick = () => activeDownload?.abort();
-function downloadStatus(message, cover, state, retry) {
+function downloadStatus(message, cover, state, retry, retryLabel = 'Tentar novamente') {
   clearTimeout(downloadTimer);
   const toast = $('#download-status');
   const art = $('#download-artwork');
@@ -135,6 +135,7 @@ function downloadStatus(message, cover, state, retry) {
   $('#cancel-preview').classList.toggle('hidden',state !== 'downloading');
   const retryButton = $('#retry-preview-download');
   retryButton.classList.toggle('hidden',!retry);
+  retryButton.textContent = retryLabel;
   retryButton.onclick = retry || null;
   if (state !== 'downloading' && !retry) downloadTimer = setTimeout(dismissDownload,3600);
 }
@@ -720,17 +721,17 @@ function attemptPlay() {
 }
 function playSample(sample, pack, queue, startAt) {
   const samePreview = !sample.packPreview && !playingSample?.packPreview && playingSample?.id === sample.id;
+  if (queue) playerSamples = queue;
+  playerPack = pack;
+  const index = playerSamples.findIndex(entry => entry.id === sample.id);
+  $('#bottom-player-previous').disabled = index <= 0;
+  $('#bottom-player-next').disabled = index < 0 || index >= playerSamples.length - 1;
   if (samePreview) { togglePlayer(); return; }
   notice();
   resetSampleAudio();
   resetPackAudio();
-  if (queue) playerSamples = queue;
-  playerPack = pack;
   playingSample = sample;
   pendingRowSeek = startAt;
-  const index = playerSamples.findIndex(entry => entry.id === sample.id);
-  $('#bottom-player-previous').disabled = index <= 0;
-  $('#bottom-player-next').disabled = index < 0 || index >= playerSamples.length - 1;
   $('#bottom-player-title').textContent = sample.name;
   $('#bottom-player-subtitle').textContent = sample.packPreview ? 'Prévia do pack · ' + pack.maker : sample.packName || pack.name;
   const image = $('#bottom-player-cover');
@@ -1160,9 +1161,26 @@ function fileRow(sample, pack, queue, {showCover = true} = {}) {
       const options = {method:'POST',signal:job.signal};
       const saved = await withPreviewRetry(() => api(itemRoute('save-preview',sample),options),
         () => downloadStatus(previewRetryMessage,pack.image,'downloading'),job.signal);
-      if (saved.entry) applyLibrary({...library,history:[saved.entry,...library.history]});
-      if (activeView === 'preferences') renderHistory();
-      downloadStatus('MP3 salvo em ' + saved.file,pack.image,'saved');
+      const success = 'MP3 salvo em ' + saved.file;
+      function showSaved(entry) {
+        if (entry) applyLibrary({...library,history:[entry,...library.history.filter(item => item?.id !== entry.id)]});
+        if (activeView === 'preferences') renderHistory();
+        downloadStatus(success,pack.image,'saved');
+      }
+      if (saved.pendingHistory) {
+        const retryButton = $('#retry-preview-download');
+        const register = async () => {
+          retryButton.disabled = true;
+          try {
+            const result = await api('register-download',{method:'POST',body:JSON.stringify({id:saved.pendingHistory})});
+            showSaved(result.entry);
+          } catch { showPendingHistory(); }
+          finally { retryButton.disabled = false; }
+        };
+        const showPendingHistory = () => downloadStatus(success + '. Falta registrar no histórico.',
+          pack.image,'saved',register,'Registrar no histórico');
+        showPendingHistory();
+      } else showSaved(saved.entry);
       playNotificationBubble();
     } catch (error) {
       const retry = error.code === 'PREVIEW_TIMEOUT' ? downloadPreview : undefined;

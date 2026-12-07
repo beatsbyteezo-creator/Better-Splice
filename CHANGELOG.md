@@ -1,4 +1,10 @@
-# Better Splice 1.3.9
+# Better Splice 1.3.10
+
+- Se o MP3 for salvo mas o histórico falhar, é possível registrar o arquivo sem baixar outra cópia.
+- O app tenta recuperar um sample favorito pelo nome quando a página original muda e confirma o ID antes de reproduzir.
+- Selecionar o mesmo sample em outra lista atualiza a fila do player.
+
+## 1.3.9
 
 - A conexão com o Splice mostra um modal escuro durante o carregamento. A janela oficial aparece quando o formulário de login estiver pronto.
 - A espera pode ser cancelada. Em caso de falha, o app oferece uma opção para tentar novamente.

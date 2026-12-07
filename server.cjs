@@ -17,6 +17,7 @@ const exec = promisify(execFile);
 let preferences = process.env.BETTER_SPLICE_SETTINGS || path.join(__dirname, 'settings.json');
 let collectionFile;
 let dragFiles;
+const unregisteredDownloads = new Map();
 const fileTasks = new Map();
 const defaultFolder = path.join(homedir(), 'Downloads', 'Better Splice');
 const collections = new Set(['hip-hop','house','pop','trap','rnb','techno','cinematic','ambient','synthwave']);
@@ -327,10 +328,23 @@ async function searchSamples(term,page,sort,probe,filters = '') {
   return { ...data, facets, pages: expanded ? data.pages : 1, expanded, official:url };
 }
 
-async function refreshSample({id,locator}) {
-  const result = locator.pack ? await loadFiles(locator.pack,locator.page) :
-    await searchSamples(locator.term,locator.page,locator.sort,false,locator.filters);
-  const match = result.files.find(file => file.id === id);
+async function refreshSample({id,locator,name,sample}) {
+  const title = name || sample?.name;
+  let result;
+  try {
+    if (locator) result = locator.pack ? await loadFiles(locator.pack,locator.page) :
+      await searchSamples(locator.term,locator.page,locator.sort,false,locator.filters);
+  } catch (error) {
+    if (!title) throw error;
+  }
+  let match = result?.files.find(file => file.id === id && file.hasPreview);
+  if (!match && title) {
+    const term = path.parse(title).name.slice(0,120);
+    if (term) {
+      const found = await searchSamples(term,1,'',false);
+      match = found.files.find(file => file.id === id && file.hasPreview);
+    }
+  }
   if (match) return findSample(id,match.reference);
 }
 
@@ -453,6 +467,12 @@ function updateLibrary(edit) {
     edit(state);
     await writeJson(file,state);
     return state;
+  });
+}
+
+function registerDownload(entry) {
+  return updateLibrary(state => {
+    if (!state.history.some(item => item?.id === entry.id)) state.history.unshift(entry);
   });
 }
 
@@ -620,16 +640,43 @@ const server = http.createServer(async (req, res) => {
         json(res,state.recentPreviews);
         return;
       }
+      if (url.pathname === '/api/register-download') {
+        const {id} = JSON.parse(await body(req,512));
+        const entry = unregisteredDownloads.get(id);
+        if (!entry) {
+          const recorded = (await readLibrary()).history.find(item => item?.id === id);
+          if (recorded) json(res,{entry:recorded});
+          else res.writeHead(404).end();
+          return;
+        }
+        await registerDownload(entry);
+        unregisteredDownloads.delete(id);
+        json(res,{entry});
+        return;
+      }
       if (url.pathname === '/api/save-preview') {
-        const sample = findSample(url.searchParams.get('id'),url.searchParams.get('reference'));
+        const id = url.searchParams.get('id');
+        const pending = [...unregisteredDownloads.values()].find(entry => entry.sampleId === id);
+        if (pending && (await fs.stat(pending.file).catch(() => null))?.isFile()) {
+          json(res,{file:pending.file,pendingHistory:pending.id});
+          return;
+        }
+        if (pending) unregisteredDownloads.delete(pending.id);
+        const sample = findSample(id,url.searchParams.get('reference'));
         const bytes = await getSamplePreview(sample);
         if (res.destroyed) return;
         const name = path.parse(sample.name).name + ' - preview.mp3';
         const file = await saveAudio(sample.category,name,bytes);
         const entry = {id:randomUUID(),sampleId:sample.id,name:sample.name,category:sample.category,
           pack:sample.packName || sample.locator?.pack?.name, file, savedAt:new Date().toISOString()};
-        await updateLibrary(state => { state.history.unshift(entry); });
         dragFiles.rememberSavedPreview(sample.id,file);
+        try { await registerDownload(entry); }
+        catch (error) {
+          console.error('Histórico de download:',error.message);
+          remember(unregisteredDownloads,128,entry);
+          json(res,{file,pendingHistory:entry.id});
+          return;
+        }
         json(res,{file,entry});
         return;
       }
