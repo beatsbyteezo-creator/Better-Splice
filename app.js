@@ -679,9 +679,12 @@ function playerRow(sample) {
   const scope = activeView === 'details' ? $('#details') : activeView === 'library' ? $('#search-results') : null;
   return sample && scope?.querySelector('canvas[data-id="' + CSS.escape(sample.id) + '"]');
 }
-function showDockWave(peaks) {
+function focusKickAttack(sample) {
+  return sample?.category === 'kick' && sample.kind !== 'loop';
+}
+function showDockWave(peaks,sample) {
   dockWave?.destroy();
-  dockWave = RealWaveform.create(playerWave,'',{...waveStyle,peaks});
+  dockWave = RealWaveform.create(playerWave,'',{...waveStyle,peaks,focusAttack:focusKickAttack(sample)});
 }
 function paintPlayerWave() {
   if (dock.classList.contains('hidden')) return;
@@ -786,7 +789,7 @@ async function loadSampleAudio(sample) {
     if (preview) RealWaveform.cachePeaks('sample-v3:' + sample.id,waveStyle.bars,preview.peaks);
     sampleObjectUrl = URL.createObjectURL(preview?.file || original);
     audio.src = sampleObjectUrl;
-    showDockWave(activeWavePeaks);
+    showDockWave(activeWavePeaks,sample);
     subtitle.textContent = label;
     attemptPlay();
   } catch (error) {
@@ -947,7 +950,9 @@ function seekSampleRow(sample,pack,queue,position) {
 }
 playerWave.onclick = event => {
   const rect = playerWave.getBoundingClientRect();
-  seek((event.clientX - rect.left) / rect.width * playerDuration());
+  if (!rect.width) return;
+  const position = (event.clientX - rect.left) / rect.width;
+  seek((dockWave ? dockWave.toAudioProgress(position) : position) * playerDuration());
 };
 playerWave.onkeydown = event => {
   const positions = {ArrowLeft:audio.currentTime - 2,ArrowRight:audio.currentTime + 2,Home:0,End:playerDuration()};
@@ -1106,7 +1111,7 @@ function fileRow(sample, pack, queue, {showCover = true} = {}) {
     wave.setAttribute('aria-valuenow','0');
     const move = position => seekSampleRow(sample,pack,queue,position);
     wave.realWave = RealWaveform.create(wave,'/api/' + itemRoute('preview',sample),{
-      ...waveStyle,cacheKey:'sample-v3:' + sample.id,onSeek:move
+      ...waveStyle,cacheKey:'sample-v3:' + sample.id,onSeek:move,focusAttack:focusKickAttack(sample)
     });
     wave.onkeydown = event => {
       const current = Number(wave.getAttribute('aria-valuenow')) / 100;

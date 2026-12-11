@@ -237,6 +237,9 @@
     opts = opts || {};
     const bars = opts.bars || DEFAULT_BARS;
     let peaks = opts.peaks || new Array(bars).fill(0.08);
+    let visiblePeaks;
+    let start;
+    let end;
     let progress = 0;
     let loaded = Boolean(opts.peaks);
     let replaced = loaded;
@@ -244,16 +247,39 @@
     let visibility;
     let resize;
 
+    function framePeaks() {
+      visiblePeaks = peaks;
+      start = 0;
+      end = 1;
+      if (!opts.focusAttack || peaks.length < 2) return;
+      const peak = Math.max(...peaks);
+      if (!peak) return;
+      const attack = peaks.findIndex(value => value >= peak * .06);
+      const tail = peaks.findLastIndex(value => value >= peak * .025);
+      const first = Math.max(0,attack - Math.ceil(peaks.length * .015));
+      const last = Math.min(peaks.length,tail + 1 + Math.ceil(peaks.length * .03));
+      if (!first && last === peaks.length) return;
+      visiblePeaks = peaks.slice(first,last);
+      start = first / peaks.length;
+      end = last / peaks.length;
+    }
+
+    const clamp = value => Math.min(1,Math.max(0,value));
+    const toAudioProgress = position => start + clamp(position) * (end - start);
     const redraw = () => {
-      if (!disposed) draw(canvas, peaks, progress, opts);
+      if (!disposed) draw(canvas,visiblePeaks,clamp((progress - start) / (end - start)),opts);
     };
 
+    framePeaks();
     async function load() {
       if (loaded || disposed) return;
       loaded = true;
       try {
         const result = await getPeaks(url,bars,opts.cacheKey,opts.loadBytes);
-        if (!replaced) peaks = result;
+        if (!replaced && !disposed) {
+          peaks = result;
+          framePeaks();
+        }
       } catch (e) {
         console.warn('Waveform: não foi possível ler o áudio', e);
       }
@@ -279,7 +305,7 @@
 
     const seek = (e) => {
       const r = canvas.getBoundingClientRect();
-      if (r.width) opts.onSeek(Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)));
+      if (r.width) opts.onSeek(toAudioProgress((e.clientX - r.left) / r.width));
     };
     if (opts.onSeek) {
       canvas.style.cursor = 'pointer';
@@ -290,17 +316,19 @@
 
     return {
       setProgress(p) {
-        const next = Math.min(1, Math.max(0, p || 0));
+        const next = clamp(p || 0);
         if (next === progress) return;
         progress = next;
         redraw();
       },
       redraw,
+      toAudioProgress,
       setPeaks(next) {
         if (disposed || next === peaks) return;
         loaded = replaced = true;
         visibility?.disconnect();
         peaks = next;
+        framePeaks();
         redraw();
       },
       destroy() {

@@ -1,4 +1,9 @@
-# Better Splice 1.3.10
+# Better Splice 1.3.11
+
+- As formas de onda dos kicks avulsos destacam o ataque e reduzem o espaço vazio nas pontas, tanto na lista quanto no player.
+- O clique na onda e o marcador seguem a posição real da prévia. O áudio e o MP3 baixado continuam intactos.
+
+## 1.3.10
 
 - Se o MP3 for salvo mas o histórico falhar, é possível registrar o arquivo sem baixar outra cópia.
 - O app tenta recuperar um sample favorito pelo nome quando a página original muda e confirma o ID antes de reproduzir.
