@@ -515,35 +515,34 @@ function previewDragFiles(directory) {
       const {history} = await readLibrary();
       for (const entry of history) {
         if (entry?.sampleId !== id || typeof entry.file !== 'string' || !path.isAbsolute(entry.file) ||
-            !/ - preview(?: \(\d+\))?\.mp3$/i.test(entry.file)) continue;
+            path.extname(entry.file).toLowerCase() !== '.wav') continue;
         if ((await fs.stat(entry.file).catch(() => null))?.isFile()) return rememberSavedPreview(id,entry.file);
       }
-      const sample = findSample(id);
-      if (!directory || !sample?.preview) return;
-      const subfolder = path.join(directory,createHash('sha256').update(id).digest('hex'));
-      const file = path.join(subfolder,safeName(path.parse(sample.name).name) + ' - preview.mp3');
-      const previous = await fs.stat(file).catch(error => {
-        if (error.code !== 'ENOENT') throw error;
-      });
-      if (!previous?.isFile()) {
-        const bytes = await getSamplePreview(sample);
-        await fs.mkdir(subfolder,{recursive:true});
-        const temporary = file + '.tmp';
-        try {
-          await fs.writeFile(temporary,bytes);
-          await fs.rename(temporary,file);
-        } finally {
-          await fs.rm(temporary,{force:true}).catch(() => {});
-        }
-      }
-      return dragPreviewFile(id) || rememberSavedPreview(id,file);
     })();
     pending.set(id,task);
     try { return await task; }
     finally { pending.delete(id); }
   }
 
-  return { dragPreviewFile,prepareDragPreview,rememberSavedPreview };
+  async function cacheDragWav(sample,bytes) {
+    if (dragPreviewFile(sample.id)) return;
+    if (!directory) throw new Error('Pasta temporária do arrasto indisponível.');
+    const subfolder = path.join(directory,createHash('sha256').update(sample.id).digest('hex'));
+    const file = path.join(subfolder,safeName(path.parse(sample.name).name) + '.wav');
+    await fs.mkdir(subfolder,{recursive:true});
+    const temporary = path.join(subfolder,randomUUID() + '.tmp');
+    try {
+      await fs.writeFile(temporary,bytes,{flag:'wx'});
+      if (!dragPreviewFile(sample.id)) {
+        await fs.rename(temporary,file);
+        if (!dragPreviewFile(sample.id)) rememberSavedPreview(sample.id,file);
+      }
+    } finally {
+      await fs.rm(temporary,{force:true}).catch(() => {});
+    }
+  }
+
+  return { dragPreviewFile,prepareDragPreview,rememberSavedPreview,cacheDragWav };
 }
 
 async function body(req, limit) {
@@ -654,33 +653,36 @@ const server = http.createServer(async (req, res) => {
         json(res,{entry});
         return;
       }
-      if (url.pathname === '/api/save-preview') {
+      if (url.pathname === '/api/save-preview' || url.pathname === '/api/prepare-drag-wav') {
+        const forDrag = url.pathname === '/api/prepare-drag-wav';
         const id = url.searchParams.get('id');
-        const wav = url.searchParams.get('format') === 'wav';
-        const extension = wav ? '.wav' : '.mp3';
-        const pending = [...unregisteredDownloads.values()].find(entry =>
-          entry.sampleId === id && path.extname(entry.file) === extension);
+        const sample = findSample(id,url.searchParams.get('reference'));
+        if (!sample?.preview) throw new Error('Prévia indisponível para este sample.');
+        const bytes = await body(req,64 * 1024 * 1024);
+        if (bytes.length < 48 || bytes.toString('ascii',0,4) !== 'RIFF' ||
+          bytes.readUInt32LE(4) !== bytes.length - 8 || bytes.toString('ascii',8,16) !== 'WAVEfmt ' ||
+          bytes.readUInt32LE(16) !== 16 || bytes.readUInt16LE(20) !== 1 ||
+          bytes.readUInt16LE(34) !== 24 || bytes.toString('ascii',36,40) !== 'data' ||
+          bytes.readUInt32LE(40) + bytes.readUInt32LE(40) % 2 !== bytes.length - 44) {
+          throw new Error('A prévia WAV está inválida.');
+        }
+        if (res.destroyed) return;
+        if (forDrag) {
+          await dragFiles.cacheDragWav(sample,bytes);
+          json(res,{ready:true});
+          return;
+        }
+        const pending = [...unregisteredDownloads.values()].find(entry => entry.sampleId === id);
         if (pending && (await fs.stat(pending.file).catch(() => null))?.isFile()) {
           json(res,{file:pending.file,pendingHistory:pending.id});
           return;
         }
         if (pending) unregisteredDownloads.delete(pending.id);
-        const sample = findSample(id,url.searchParams.get('reference'));
-        if (!sample?.preview) throw new Error('Prévia indisponível para este sample.');
-        const bytes = wav ? await body(req,64 * 1024 * 1024) : await getSamplePreview(sample);
-        if (wav && (bytes.length < 48 || bytes.toString('ascii',0,4) !== 'RIFF' ||
-          bytes.readUInt32LE(4) !== bytes.length - 8 || bytes.toString('ascii',8,16) !== 'WAVEfmt ' ||
-          bytes.readUInt32LE(16) !== 16 || bytes.readUInt16LE(20) !== 1 ||
-          bytes.readUInt16LE(34) !== 24 || bytes.toString('ascii',36,40) !== 'data' ||
-          bytes.readUInt32LE(40) + bytes.readUInt32LE(40) % 2 !== bytes.length - 44)) {
-          throw new Error('A prévia WAV está inválida.');
-        }
-        if (res.destroyed) return;
-        const name = path.parse(sample.name).name + (wav ? '' : ' - preview') + extension;
+        const name = path.parse(sample.name).name + '.wav';
         const file = await saveAudio(sample.category,name,bytes);
         const entry = {id:randomUUID(),sampleId:sample.id,name:sample.name,category:sample.category,
           pack:sample.packName || sample.locator?.pack?.name, file, savedAt:new Date().toISOString()};
-        if (!wav) dragFiles.rememberSavedPreview(sample.id,file);
+        dragFiles.rememberSavedPreview(sample.id,file);
         try { await registerDownload(entry); }
         catch (error) {
           console.error('Histórico de download:',error.message);

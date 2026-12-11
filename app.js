@@ -156,9 +156,9 @@ const previewRetryMessage = 'A prévia demorou para carregar. Tentando novamente
 async function withPreviewRetry(load, onRetry, signal) {
   try { return await load(); }
   catch (error) {
-    signal.throwIfAborted();
+    signal?.throwIfAborted();
     if (error.code !== 'PREVIEW_TIMEOUT') throw error;
-    onRetry();
+    onRetry?.();
     return load();
   }
 }
@@ -1010,10 +1010,21 @@ for (const event of ['play','pause','ended']) {
     }
   });
 }
-function enablePreviewDrag(row,sample,reload) {
+async function alignedPreview(sample,signal,onRetry) {
+  const bytes = await withPreviewRetry(async () => {
+    const response = await fetch('/api/' + itemRoute('preview',sample),{signal});
+    if (!response.ok) throw await responseError(response);
+    return response.arrayBuffer();
+  },onRetry,signal);
+  signal?.throwIfAborted();
+  return RealWaveform.exportAlignedWav(bytes).catch(() => {
+    throw new Error('Não foi possível converter esta prévia para WAV.');
+  });
+}
+function enablePreviewDrag(row,sample,resolveSample) {
   row.draggable = true;
   row.classList.add('preview-draggable');
-  row.title = 'Arraste a prévia MP3 para outro programa';
+  row.title = 'Arraste a prévia WAV para outro programa';
   let timer;
   let pending;
   let gesture;
@@ -1024,7 +1035,9 @@ function enablePreviewDrag(row,sample,reload) {
       const bridge = window.betterSplice;
       pending = bridge.preparePreviewDrag(sample.id).then(async ready => {
         if (ready) return true;
-        await reload();
+        const record = resolveSample ? await resolveSample() : sample;
+        const body = await alignedPreview(record);
+        await api(itemRoute('prepare-drag-wav',record),{method:'POST',body});
         return bridge.preparePreviewDrag(sample.id);
       }).catch(() => false).finally(() => { pending = undefined; });
     }
@@ -1146,14 +1159,10 @@ function fileRow(sample, pack, queue, {showCover = true} = {}) {
   const actions = item('div','','sample-actions');
   actions.append(favoriteButton('sample',sample));
   if (sample.hasPreview && window.betterSplice?.preparePreviewDrag) {
-    wave.title = 'Clique para avançar. Arraste para levar o MP3 a outro programa.';
-    enablePreviewDrag(row,sample,async () => {
-      const response = await fetch('/api/' + itemRoute('preview',sample),{headers:{Range:'bytes=0-63'}});
-      await response.arrayBuffer();
-      if (!response.ok) throw new Error('Prévia indisponível.');
-    });
+    wave.title = 'Clique para avançar. Arraste para levar o WAV a outro programa.';
+    enablePreviewDrag(row,sample);
   }
-  async function downloadPreview(control,wav) {
+  async function downloadPreview() {
     if (activeDownload) { notice('Aguarde o download atual ou cancele para baixar outro sample.'); return; }
     const job = new AbortController();
     activeDownload = job;
@@ -1164,23 +1173,10 @@ function fileRow(sample, pack, queue, {showCover = true} = {}) {
     control.textContent = 'Baixando…';
     downloadStatus('Baixando ' + sample.name + '…',pack.image,'downloading');
     try {
-      const options = {method:'POST',signal:job.signal};
       const retryStatus = () => downloadStatus(previewRetryMessage,pack.image,'downloading');
-      let route = itemRoute('save-preview',sample);
-      if (wav) {
-        const bytes = await withPreviewRetry(async () => {
-          const response = await fetch('/api/' + itemRoute('preview',sample),{signal:job.signal});
-          if (!response.ok) throw await responseError(response);
-          return response.arrayBuffer();
-        },retryStatus,job.signal);
-        job.signal.throwIfAborted();
-        options.body = await RealWaveform.exportAlignedWav(bytes).catch(() => {
-          throw new Error('Não foi possível converter esta prévia para WAV.');
-        });
-        route += '&format=wav';
-      }
-      const saved = await withPreviewRetry(() => api(route,options),retryStatus,job.signal);
-      const success = (wav ? 'WAV alinhado' : 'MP3') + ' salvo em ' + saved.file;
+      const body = await alignedPreview(sample,job.signal,retryStatus);
+      const saved = await api(itemRoute('save-preview',sample),{method:'POST',signal:job.signal,body});
+      const success = 'WAV salvo em ' + saved.file;
       function showSaved(entry) {
         if (entry) applyLibrary({...library,history:[entry,...library.history.filter(item => item?.id !== entry.id)]});
         if (activeView === 'preferences') renderHistory();
@@ -1202,7 +1198,7 @@ function fileRow(sample, pack, queue, {showCover = true} = {}) {
       } else showSaved(saved.entry);
       playNotificationBubble();
     } catch (error) {
-      const retry = error.code === 'PREVIEW_TIMEOUT' ? () => downloadPreview(control,wav) : undefined;
+      const retry = error.code === 'PREVIEW_TIMEOUT' ? downloadPreview : undefined;
       downloadStatus(error.name === 'AbortError' ? 'Download cancelado.' : error.message,pack.image,'error',retry);
     } finally {
       activeDownload = null;
@@ -1210,12 +1206,9 @@ function fileRow(sample, pack, queue, {showCover = true} = {}) {
       control.textContent = label;
     }
   }
-  if (sample.hasPreview) {
-    const mp3 = button('Baixar MP3',() => downloadPreview(mp3,false),'sample-download');
-    const wav = button('Baixar WAV alinhado',() => downloadPreview(wav,true),'sample-download');
-    wav.title = 'Exporta a prévia em WAV e pode cortar o início silencioso, inclusive em loops.';
-    actions.append(mp3,wav);
-  }
+  const control = button('Baixar WAV',downloadPreview,'sample-download');
+  control.title = 'Exporta a prévia em WAV e pode cortar o início silencioso, inclusive em loops.';
+  if (sample.hasPreview) actions.append(control);
   row.append(actions);
   return row;
 }

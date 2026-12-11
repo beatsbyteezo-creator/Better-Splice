@@ -1,4 +1,9 @@
-# Better Splice 1.3.12
+# Better Splice 1.3.13
+
+- Cada sample com prévia tem um único botão **Baixar WAV**. O arquivo mantém o nome do sample e o alinhamento do ataque.
+- O arrasto pela forma de onda ou pelo nome também usa WAV. Se o arquivo já foi baixado, o app reaproveita essa cópia.
+
+## 1.3.12
 
 - Use **Baixar WAV alinhado** em qualquer sample com prévia para exportar um WAV de 24 bits e reduzir o trecho de nível baixo antes do ataque.
 - O WAV é salvo com o nome do sample e aparece no histórico de downloads. **Baixar MP3** continua disponível.
