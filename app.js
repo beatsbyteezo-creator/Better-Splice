@@ -1153,20 +1153,34 @@ function fileRow(sample, pack, queue, {showCover = true} = {}) {
       if (!response.ok) throw new Error('Prévia indisponível.');
     });
   }
-  async function downloadPreview() {
+  async function downloadPreview(control,wav) {
     if (activeDownload) { notice('Aguarde o download atual ou cancele para baixar outro sample.'); return; }
     const job = new AbortController();
     activeDownload = job;
     notice();
     prepareNotificationSound();
     control.disabled = true;
+    const label = control.textContent;
     control.textContent = 'Baixando…';
     downloadStatus('Baixando ' + sample.name + '…',pack.image,'downloading');
     try {
       const options = {method:'POST',signal:job.signal};
-      const saved = await withPreviewRetry(() => api(itemRoute('save-preview',sample),options),
-        () => downloadStatus(previewRetryMessage,pack.image,'downloading'),job.signal);
-      const success = 'MP3 salvo em ' + saved.file;
+      const retryStatus = () => downloadStatus(previewRetryMessage,pack.image,'downloading');
+      let route = itemRoute('save-preview',sample);
+      if (wav) {
+        const bytes = await withPreviewRetry(async () => {
+          const response = await fetch('/api/' + itemRoute('preview',sample),{signal:job.signal});
+          if (!response.ok) throw await responseError(response);
+          return response.arrayBuffer();
+        },retryStatus,job.signal);
+        job.signal.throwIfAborted();
+        options.body = await RealWaveform.exportAlignedWav(bytes).catch(() => {
+          throw new Error('Não foi possível converter esta prévia para WAV.');
+        });
+        route += '&format=wav';
+      }
+      const saved = await withPreviewRetry(() => api(route,options),retryStatus,job.signal);
+      const success = (wav ? 'WAV alinhado' : 'MP3') + ' salvo em ' + saved.file;
       function showSaved(entry) {
         if (entry) applyLibrary({...library,history:[entry,...library.history.filter(item => item?.id !== entry.id)]});
         if (activeView === 'preferences') renderHistory();
@@ -1188,16 +1202,20 @@ function fileRow(sample, pack, queue, {showCover = true} = {}) {
       } else showSaved(saved.entry);
       playNotificationBubble();
     } catch (error) {
-      const retry = error.code === 'PREVIEW_TIMEOUT' ? downloadPreview : undefined;
+      const retry = error.code === 'PREVIEW_TIMEOUT' ? () => downloadPreview(control,wav) : undefined;
       downloadStatus(error.name === 'AbortError' ? 'Download cancelado.' : error.message,pack.image,'error',retry);
     } finally {
       activeDownload = null;
       control.disabled = false;
-      control.textContent = 'Baixar MP3';
+      control.textContent = label;
     }
   }
-  const control = button('Baixar MP3',downloadPreview,'sample-download');
-  if (sample.hasPreview) actions.append(control);
+  if (sample.hasPreview) {
+    const mp3 = button('Baixar MP3',() => downloadPreview(mp3,false),'sample-download');
+    const wav = button('Baixar WAV alinhado',() => downloadPreview(wav,true),'sample-download');
+    wav.title = 'Exporta a prévia em WAV e pode cortar o início silencioso, inclusive em loops.';
+    actions.append(mp3,wav);
+  }
   row.append(actions);
   return row;
 }

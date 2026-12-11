@@ -656,20 +656,31 @@ const server = http.createServer(async (req, res) => {
       }
       if (url.pathname === '/api/save-preview') {
         const id = url.searchParams.get('id');
-        const pending = [...unregisteredDownloads.values()].find(entry => entry.sampleId === id);
+        const wav = url.searchParams.get('format') === 'wav';
+        const extension = wav ? '.wav' : '.mp3';
+        const pending = [...unregisteredDownloads.values()].find(entry =>
+          entry.sampleId === id && path.extname(entry.file) === extension);
         if (pending && (await fs.stat(pending.file).catch(() => null))?.isFile()) {
           json(res,{file:pending.file,pendingHistory:pending.id});
           return;
         }
         if (pending) unregisteredDownloads.delete(pending.id);
         const sample = findSample(id,url.searchParams.get('reference'));
-        const bytes = await getSamplePreview(sample);
+        if (!sample?.preview) throw new Error('Prévia indisponível para este sample.');
+        const bytes = wav ? await body(req,64 * 1024 * 1024) : await getSamplePreview(sample);
+        if (wav && (bytes.length < 48 || bytes.toString('ascii',0,4) !== 'RIFF' ||
+          bytes.readUInt32LE(4) !== bytes.length - 8 || bytes.toString('ascii',8,16) !== 'WAVEfmt ' ||
+          bytes.readUInt32LE(16) !== 16 || bytes.readUInt16LE(20) !== 1 ||
+          bytes.readUInt16LE(34) !== 24 || bytes.toString('ascii',36,40) !== 'data' ||
+          bytes.readUInt32LE(40) + bytes.readUInt32LE(40) % 2 !== bytes.length - 44)) {
+          throw new Error('A prévia WAV está inválida.');
+        }
         if (res.destroyed) return;
-        const name = path.parse(sample.name).name + ' - preview.mp3';
+        const name = path.parse(sample.name).name + (wav ? '' : ' - preview') + extension;
         const file = await saveAudio(sample.category,name,bytes);
         const entry = {id:randomUUID(),sampleId:sample.id,name:sample.name,category:sample.category,
           pack:sample.packName || sample.locator?.pack?.name, file, savedAt:new Date().toISOString()};
-        dragFiles.rememberSavedPreview(sample.id,file);
+        if (!wav) dragFiles.rememberSavedPreview(sample.id,file);
         try { await registerDownload(entry); }
         catch (error) {
           console.error('Histórico de download:',error.message);

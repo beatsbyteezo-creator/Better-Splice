@@ -106,13 +106,36 @@
 
   async function decodePreview(bytes,bars) {
     const audio = await getCtx().decodeAudioData(bytes);
+    const peaks = computePeaks(audio,bars).map(p => Math.round(p * 100) / 100);
+    return {file:encodeWav(audio),peaks};
+  }
+
+  async function exportAlignedWav(bytes) {
+    const audio = await getCtx().decodeAudioData(bytes);
     const channels = Array.from({length:audio.numberOfChannels},(_,index) => audio.getChannelData(index));
-    const frameSize = channels.length * 2;
-    const dataSize = audio.length * frameSize;
-    const wav = new ArrayBuffer(44 + dataSize);
+    const limit = Math.min(audio.length,Math.ceil(audio.sampleRate * .1));
+    const amplitude = index => channels.reduce((peak,channel) => Math.max(peak,Math.abs(channel[index])),0);
+    let peak = 0;
+    for (let i = 0; i < limit; i++) peak = Math.max(peak,amplitude(i));
+    let start = 0;
+    if (peak > 0.0001) {
+      const threshold = Math.min(10 ** (-45 / 20),peak * .05);
+      let attack = 0;
+      while (attack < limit && amplitude(attack) < threshold) attack++;
+      start = Math.max(0,attack - Math.round(audio.sampleRate / 1000));
+    }
+    return encodeWav(audio,start,3);
+  }
+
+  function encodeWav(audio,start = 0,bytesPerSample = 2) {
+    const channels = Array.from({length:audio.numberOfChannels},(_,index) => audio.getChannelData(index));
+    const frameSize = channels.length * bytesPerSample;
+    const dataSize = (audio.length - start) * frameSize;
+    const padding = dataSize % 2;
+    const wav = new ArrayBuffer(44 + dataSize + padding);
     const view = new DataView(wav);
     view.setUint32(0,0x52494646); // RIFF
-    view.setUint32(4,36 + dataSize,true);
+    view.setUint32(4,36 + dataSize + padding,true);
     view.setUint32(8,0x57415645); // WAVE
     view.setUint32(12,0x666d7420); // fmt
     view.setUint32(16,16,true);
@@ -121,19 +144,21 @@
     view.setUint32(24,audio.sampleRate,true);
     view.setUint32(28,audio.sampleRate * frameSize,true);
     view.setUint16(32,frameSize,true);
-    view.setUint16(34,16,true);
+    view.setUint16(34,bytesPerSample * 8,true);
     view.setUint32(36,0x64617461); // data
     view.setUint32(40,dataSize,true);
     let offset = 44;
-    for (let i = 0; i < audio.length; i++) {
+    const scale = 2 ** (bytesPerSample * 8 - 1);
+    for (let i = start; i < audio.length; i++) {
       for (const channel of channels) {
         const value = Math.max(-1,Math.min(1,channel[i]));
-        view.setInt16(offset,Math.round(value * (value < 0 ? 32768 : 32767)),true);
-        offset += 2;
+        const sample = Math.round(value * (value < 0 ? scale : scale - 1));
+        view.setInt16(offset,sample,true);
+        if (bytesPerSample === 3) view.setUint8(offset + 2,sample >> 16);
+        offset += bytesPerSample;
       }
     }
-    const peaks = computePeaks(audio,bars).map(p => Math.round(p * 100) / 100);
-    return {file:new Blob([wav],{type:'audio/wav'}),peaks};
+    return new Blob([wav],{type:'audio/wav'});
   }
 
   function cachePeaks(cacheKey,bars,peaks) {
@@ -340,7 +365,7 @@
     };
   }
 
-  const api = { create,getPeaks,decodePeaks,decodePreview,cachePeaks,setFetcher,setCache,draw };
+  const api = { create,getPeaks,decodePeaks,decodePreview,exportAlignedWav,cachePeaks,setFetcher,setCache,draw };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.RealWaveform = api;
 })(typeof window !== 'undefined' ? window : globalThis);

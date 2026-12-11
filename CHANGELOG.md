@@ -1,4 +1,9 @@
-# Better Splice 1.3.11
+# Better Splice 1.3.12
+
+- Use **Baixar WAV alinhado** em qualquer sample com prévia para exportar um WAV de 24 bits e reduzir o trecho de nível baixo antes do ataque.
+- O WAV é salvo com o nome do sample e aparece no histórico de downloads. **Baixar MP3** continua disponível.
+
+## 1.3.11
 
 - As formas de onda dos kicks avulsos destacam o ataque e reduzem o espaço vazio nas pontas, tanto na lista quanto no player.
 - O clique na onda e o marcador seguem a posição real da prévia. O áudio e o MP3 baixado continuam intactos.
