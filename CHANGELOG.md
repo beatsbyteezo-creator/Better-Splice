@@ -1,4 +1,9 @@
-# Better Splice 1.3.13
+# Better Splice 1.3.14
+
+- Clique na capa de um sample na busca para abrir o pack. Use **Voltar** para retornar aos resultados.
+- O download e o arrasto em WAV preservam a duração e o início dos loops. O alinhamento do ataque continua nos samples marcados como avulsos.
+
+## 1.3.13
 
 - Cada sample com prévia tem um único botão **Baixar WAV**. O arquivo mantém o nome do sample e o alinhamento do ataque.
 - O arrasto pela forma de onda ou pelo nome também usa WAV. Se o arquivo já foi baixado, o app reaproveita essa cópia.

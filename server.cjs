@@ -94,19 +94,21 @@ function searchResult(html, page, accepts) {
   return best;
 }
 
+function packRecord(item) {
+  const files = item.files || [];
+  const cover = files.find(file => file.asset_file_type_slug === 'cover_image' && file.url?.startsWith('https://splice-res.cloudinary.com/'));
+  const preview = files.find(file => ['demo_mp3','preview_mp3'].includes(file.asset_file_type_slug) && packPreviewPattern.test(file.url));
+  const slugs = [item.provider?.permalink_slug, item.permalink_slug];
+  return {
+    id: item.uuid, name: item.name, maker: item.provider?.name || '', genre: item.main_genre || '',
+    image: cover?.url || '', preview:preview?.url || '',
+    official: slugs.every(slug => typeof slug === 'string' && /^[\w-]+$/.test(slug)) ? origin + '/sounds/packs/' + slugs.join('/') : origin + '/sounds/search/packs'
+  };
+}
+
 function parsePage(html, page, pageLimit) {
     const result = searchResult(html, page, items => !items.length || items[0].asset_type_slug === 'pack');
-    const packs = result.items.filter(item => item.asset_type_slug === 'pack').map(item => {
-      const files = item.files || [];
-      const cover = files.find(file => file.asset_file_type_slug === 'cover_image' && file.url?.startsWith('https://splice-res.cloudinary.com/'));
-      const preview = files.find(file => ['demo_mp3','preview_mp3'].includes(file.asset_file_type_slug) && packPreviewPattern.test(file.url));
-      const slugs = [item.provider?.permalink_slug, item.permalink_slug];
-      return {
-        id: item.uuid, name: item.name, maker: item.provider?.name || '', genre: item.main_genre || '',
-        image: cover?.url || '', preview:preview?.url || '',
-        official: slugs.every(slug => typeof slug === 'string' && /^[\w-]+$/.test(slug)) ? origin + '/sounds/packs/' + slugs.join('/') : origin + '/sounds/search/packs'
-      };
-    });
+    const packs = result.items.filter(item => item.asset_type_slug === 'pack').map(packRecord);
     return { page, total: result.response_metadata.records, pages: Math.min(pageLimit, result.pagination_metadata.totalPages), packs };
 }
 
@@ -266,14 +268,17 @@ function formatSamples(source,page,locator) {
     const publicPreview = preview?.origin === 'https://spliceproduction.s3.us-west-1.amazonaws.com' &&
       !preview.username && !preview.password && samplePreviewPattern.test(preview.pathname) ? preview.href : null;
     const relative = item.name.split('/');
-    const parent = item.parents?.items?.[0];
-    const image = parent?.files?.find(file => file.asset_file_type_slug === 'cover_image' && file.url?.startsWith('https://splice-res.cloudinary.com/'))?.url;
+    const parent = item.parents?.items?.find(asset => asset.__typename === 'PackAsset' || asset.asset_type_slug === 'pack') ||
+      item.parents?.items?.[0];
+    const pack = parent && packRecord(parent);
+    const sourcePack = !locator?.pack && pack?.id && pack.name && pack.official.startsWith(origin + '/sounds/packs/')
+      ? {...pack,reference:itemReference('pack',pack)} : undefined;
     const tonality = item.key && [item.key[0].toUpperCase() + item.key.slice(1),modes[item.chord_type]].filter(Boolean).join(' ');
     const record = { id: item.uuid, name: relative.at(-1), tags, category: classify(tags),
       duration: item.duration, bpm: item.bpm, key: item.key, tonality, kind:item.asset_category_slug,
-      waveform, packName: parent?.name, image };
+      waveform, packName: pack?.name, image:pack?.image };
     const sample = remember(samples,sampleLimit,{ ...record, preview:publicPreview, locator });
-    return { ...record, hasPreview:Boolean(publicPreview), reference:itemReference('sample',sample) };
+    return { ...record, sourcePack, hasPreview:Boolean(publicPreview), reference:itemReference('sample',sample) };
   });
   return { files, page, total: source.response_metadata.records, pages: source.pagination_metadata.totalPages };
 }
@@ -515,7 +520,7 @@ function previewDragFiles(directory) {
       const {history} = await readLibrary();
       for (const entry of history) {
         if (entry?.sampleId !== id || typeof entry.file !== 'string' || !path.isAbsolute(entry.file) ||
-            path.extname(entry.file).toLowerCase() !== '.wav') continue;
+            entry.wavTiming !== 'preserve-loops' || path.extname(entry.file).toLowerCase() !== '.wav') continue;
         if ((await fs.stat(entry.file).catch(() => null))?.isFile()) return rememberSavedPreview(id,entry.file);
       }
     })();
@@ -681,7 +686,7 @@ const server = http.createServer(async (req, res) => {
         const name = path.parse(sample.name).name + '.wav';
         const file = await saveAudio(sample.category,name,bytes);
         const entry = {id:randomUUID(),sampleId:sample.id,name:sample.name,category:sample.category,
-          pack:sample.packName || sample.locator?.pack?.name, file, savedAt:new Date().toISOString()};
+          pack:sample.packName || sample.locator?.pack?.name, file, wavTiming:'preserve-loops', savedAt:new Date().toISOString()};
         dragFiles.rememberSavedPreview(sample.id,file);
         try { await registerDownload(entry); }
         catch (error) {

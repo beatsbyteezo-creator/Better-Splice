@@ -1017,7 +1017,7 @@ async function alignedPreview(sample,signal,onRetry) {
     return response.arrayBuffer();
   },onRetry,signal);
   signal?.throwIfAborted();
-  return RealWaveform.exportAlignedWav(bytes).catch(() => {
+  return RealWaveform.exportAlignedWav(bytes,{trimStart:sample.kind === 'oneshot'}).catch(() => {
     throw new Error('Não foi possível converter esta prévia para WAV.');
   });
 }
@@ -1151,9 +1151,16 @@ function fileRow(sample, pack, queue, {showCover = true} = {}) {
   title.append(name,metadata);
   row.append(play);
   if (showCover) {
-    const artwork = cover(pack,'sample-cover');
+    const source = sample.sourcePack;
+    const artwork = cover(source || pack,source ? 'sample-cover-artwork' : 'sample-cover');
     artwork.draggable = false;
-    row.append(artwork);
+    if (source) {
+      const open = button('',() => openPack(source),'sample-cover sample-pack-link');
+      open.setAttribute('aria-label','Abrir pack ' + source.name);
+      open.title = 'Abrir pack ' + source.name;
+      open.append(artwork);
+      row.append(open);
+    } else row.append(artwork);
   }
   row.append(waveWrap,title);
   const actions = item('div','','sample-actions');
@@ -1207,7 +1214,7 @@ function fileRow(sample, pack, queue, {showCover = true} = {}) {
     }
   }
   const control = button('Baixar WAV',downloadPreview,'sample-download');
-  control.title = 'Exporta a prévia em WAV e pode cortar o início silencioso, inclusive em loops.';
+  control.title = 'Exporta a prévia em WAV. O início só é ajustado em samples avulsos.';
   if (sample.hasPreview) actions.append(control);
   row.append(actions);
   return row;

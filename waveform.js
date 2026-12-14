@@ -110,8 +110,9 @@
     return {file:encodeWav(audio),peaks};
   }
 
-  async function exportAlignedWav(bytes) {
+  async function exportAlignedWav(bytes,{trimStart = true} = {}) {
     const audio = await getCtx().decodeAudioData(bytes);
+    if (!trimStart) return encodeWav(audio,0,3);
     const channels = Array.from({length:audio.numberOfChannels},(_,index) => audio.getChannelData(index));
     const limit = Math.min(audio.length,Math.ceil(audio.sampleRate * .1));
     const amplitude = index => channels.reduce((peak,channel) => Math.max(peak,Math.abs(channel[index])),0);

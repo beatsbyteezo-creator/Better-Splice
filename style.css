@@ -47,11 +47,15 @@ body.studio.player-active .app-layout { height:calc(100dvh - 30px - var(--player
 .pack-title-row { display:flex; align-items:center; gap:12px; }
 .pack-title-row .pack-title { margin:0; }
 .sample-actions { display:flex; align-items:center; gap:6px; grid-column:6; grid-row:1; }
+.sample .sample-pack-link { padding:0; overflow:hidden; cursor:pointer; }
+.sample-pack-link .sample-cover-artwork { display:block; width:100%; height:100%; object-fit:cover; }
+.sample-pack-link:focus-visible { outline:2px solid var(--studio-accent); outline-offset:2px; }
 .studio :is(.pack-title-row,.sample-actions) .library-favorite { width:40px; height:40px; font-size:19px; }
 .preview-draggable { user-select:none; }
 .preview-draggable :is(.sample-content,.sample-waveform,.sample-cover),
 .local-record.preview-draggable > div { cursor:grab; }
 .preview-draggable :is(.sample-content,.sample-waveform,.sample-cover):active { cursor:grabbing; }
+.preview-draggable .sample-pack-link:active { cursor:pointer; }
 .sample-detail.downloaded-badge { color:var(--studio-accent); background:#8fe5d020; }
 @media (max-width:760px) {
   .sample-actions { grid-column:-2 / -1; }
