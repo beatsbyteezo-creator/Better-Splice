@@ -1,4 +1,9 @@
-# Better Splice 1.3.14
+# Better Splice 1.3.15
+
+- Tema preto puro da tela inicial aos packs, filtros, busca, downloads, player e avisos.
+- Cabeçalho e busca com hierarquia mais clara, além de bordas mais discretas nos controles e cards.
+
+## 1.3.14
 
 - Clique na capa de um sample na busca para abrir o pack. Use **Voltar** para retornar aos resultados.
 - O download e o arrasto em WAV preservam a duração e o início dos loops. O alinhamento do ataque continua nos samples marcados como avulsos.

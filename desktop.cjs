@@ -143,7 +143,7 @@ function openSpliceSignIn() {
   if (signInWindow) { if (signInReady) signInWindow.focus(); return Promise.resolve(null); }
   const popup = new BrowserWindow({
     parent:window, title:'Entrar no Splice', width:910, height:730,
-    icon:appIcon, show:false, backgroundColor:'#231e2c',
+    icon:appIcon, show:false, backgroundColor:'#000000',
     autoHideMenuBar:true,
     webPreferences:{partition:splicePartition,sandbox:true,contextIsolation:true,nodeIntegration:false,backgroundThrottling:false}
   });
@@ -266,7 +266,7 @@ if (!app.requestSingleInstanceLock()) {
       height: 920,
       minWidth: 690,
       minHeight: 560,
-      backgroundColor: '#10151a',
+      backgroundColor: '#000000',
       show: false,
       webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, preload: path.join(__dirname, 'preload.cjs') }
     });
