@@ -1862,7 +1862,41 @@ api('library').then(state => {
   if (activeView === 'favorites-view') renderFavorites();
   if (activeView === 'preferences') renderHistory();
 }).catch(error => notice(error.message));
-openPage(1);
+function showIntro(loading) {
+  const intro = $('#startup');
+  const layout = $('.app-layout');
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+  const listeners = new AbortController();
+  const options = {signal:listeners.signal};
+  return new Promise(resolve => {
+    function dismiss() {
+      clearTimeout(limit);
+      listeners.abort();
+      intro.remove();
+      layout.inert = false;
+      resolve();
+    }
+    const limit = setTimeout(dismiss,8000);
+    if (reduced.matches) { dismiss(); return; }
+    layout.inert = true;
+    for (let i = 0; i < 25; i++) {
+      const bar = document.createElement('i');
+      bar.style.height = (4 + Math.abs(Math.sin(i * 1.7)) * 20 * Math.sin(i / 24 * Math.PI)) + 'px';
+      bar.style.animationDelay = (-i * .09) + 's';
+      intro.querySelector('.intro-wave').append(bar);
+    }
+    intro.addEventListener('pointerdown',dismiss,options);
+    window.addEventListener('keydown',dismiss,options);
+    document.addEventListener('visibilitychange',() => { if (document.hidden) dismiss(); },options);
+    reduced.addEventListener('change',dismiss,options);
+    document.addEventListener('update-visible',dismiss,options);
+    const minimum = new Promise(done => setTimeout(done,2100));
+    Promise.allSettled([loading,minimum]).then(() => {
+      if (intro.isConnected) intro.animate([{opacity:1},{opacity:0}],{duration:300,easing:'ease-out'}).onfinish = dismiss;
+    });
+  });
+}
+const introFinished = showIntro(openPage(1));
 setInterval(refreshRecentCatalog,5000);
 window.addEventListener('focus',refreshRecentCatalog);
 document.addEventListener('visibilitychange',refreshRecentCatalog);
@@ -1870,6 +1904,7 @@ if (window.betterSplice) {
   Promise.all([window.betterSplice.shouldShowWelcome(),window.betterSplice.refreshSpliceAccess()])
     .then(async ([firstStart,access]) => {
       await applySpliceAccess(access,false);
+      await introFinished;
       if (firstStart && !access?.packs && !access?.samples && !access?.avatar && !$('#update-card').matches(':modal')) {
         welcome.showModal();
       }

@@ -22,6 +22,7 @@
       if (card.open) card.close();
       return;
     }
+    document.dispatchEvent(new Event('update-visible'));
     const presentation = required ? 'required' : 'notice';
     if (card.open && card.dataset.presentation !== presentation) card.close();
     card.dataset.presentation = presentation;

@@ -1,4 +1,9 @@
-# Better Splice 1.3.16
+# Better Splice 1.3.17
+
+- A nova abertura com vinil e forma de onda acompanha o carregamento do catálogo. Clique ou pressione uma tecla para pular.
+- A barra lateral fica mais perto da borda e o cabeçalho se alinha ao topo do menu.
+
+## 1.3.16
 
 - Navegação agrupada, seletor de tema no rodapé e modo compacto com preferência salva.
 - Busca integrada ao cabeçalho, com sugestões de packs e samples enquanto você digita.
