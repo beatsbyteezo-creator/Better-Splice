@@ -443,8 +443,8 @@ async function setFolder(selected) {
   await fs.mkdir(directory,{recursive:true});
   const file = preferences;
   await withFile(file,async () => {
-    await readSettings(file);
-    await writeJson(file,{folder:directory});
+    const settings = await readSettings(file);
+    await writeJson(file,{...settings,folder:directory});
   });
   return directory;
 }
@@ -625,6 +625,17 @@ const server = http.createServer(async (req, res) => {
         json(res,state);
         return;
       }
+      if (url.pathname === '/api/sidebar') {
+        const { compact } = JSON.parse(await body(req,256));
+        if (typeof compact !== 'boolean') throw new Error('Preferência de menu inválida.');
+        const file = preferences;
+        await withFile(file,async () => {
+          const settings = await readSettings(file);
+          await writeJson(file,{...settings,sidebarCompact:compact});
+        });
+        json(res,{compact});
+        return;
+      }
       if (url.pathname === '/api/settings') {
         const { folder: selected } = JSON.parse(await body(req,16384));
         json(res,{ folder:await setFolder(selected) });
@@ -709,7 +720,12 @@ const server = http.createServer(async (req, res) => {
         peaks.every(value => Number.isFinite(value) && value >= 0 && value <= 1) ? peaks : null);
       return;
     }
-    if (url.pathname === '/api/settings') { json(res,{ folder:await folder() }); return; }
+    if (url.pathname === '/api/settings') {
+      const file = preferences;
+      const settings = await withFile(file,() => readSettings(file));
+      json(res,{folder:settings.folder || defaultFolder,sidebarCompact:settings.sidebarCompact === true});
+      return;
+    }
     if (url.pathname === '/api/library') { json(res,await readLibrary()); return; }
     if (['/api/favorite-sample','/api/recent-sample'].includes(url.pathname)) {
       const id = url.searchParams.get('id');

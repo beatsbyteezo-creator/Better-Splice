@@ -23,24 +23,30 @@
 </div>
 <div class="app-layout">
 <aside class="app-sidebar">
-  <div class="sidebar-brand"><img class="app-mark" src="/assets/better-splice.png" alt=""><span>Better<span class="brand-light"> Splice</span></span></div>
+  <div class="sidebar-top"><div class="sidebar-brand"><img class="app-mark" src="/assets/better-splice.png" alt=""><span>Better<span class="brand-light"> Splice</span></span></div><button id="sidebar-toggle" type="button" aria-pressed="false" aria-label="Recolher menu" title="Recolher menu">◫</button></div>
   <nav class="sidebar-navigation" aria-label="Navegação principal">
-    <button class="sidebar-link is-active" id="home"><span aria-hidden="true">⌂</span>Início</button>
-    <button class="sidebar-link" id="browse"><span aria-hidden="true">⌕</span>Explorar packs</button>
-    <button class="sidebar-link" id="new-releases"><span aria-hidden="true">◷</span>Lançamentos</button>
-    <button class="sidebar-link" id="favorites"><span aria-hidden="true">♡</span>Favoritos</button>
-    <button class="sidebar-link" id="settings"><span aria-hidden="true">↓</span>Downloads</button>
-    <button class="sidebar-link" id="splice-account"><span id="splice-account-icon" aria-hidden="true">↗</span><img id="splice-avatar" alt="" hidden><span id="splice-account-label">Entrar no Splice</span></button>
-    <button class="sidebar-link theme-toggle" id="theme"><span aria-hidden="true">☼</span><span id="theme-label">Tema claro</span></button>
+    <p class="sidebar-group-label">Descobrir</p>
+    <button class="sidebar-link is-active" id="home" aria-current="page" title="Início"><span aria-hidden="true">⌂</span><span class="sidebar-label">Início</span></button>
+    <button class="sidebar-link" id="browse" title="Explorar packs"><span aria-hidden="true">⌕</span><span class="sidebar-label">Explorar packs</span></button>
+    <button class="sidebar-link" id="new-releases" title="Lançamentos"><span aria-hidden="true">◷</span><span class="sidebar-label">Lançamentos</span></button>
+    <p class="sidebar-group-label">Biblioteca</p>
+    <button class="sidebar-link" id="favorites" title="Favoritos"><span aria-hidden="true">♡</span><span class="sidebar-label">Favoritos</span></button>
+    <button class="sidebar-link" id="settings" title="Downloads"><span aria-hidden="true">↓</span><span class="sidebar-label">Downloads</span></button>
+    <button class="sidebar-link" id="splice-account" title="Entrar no Splice"><span id="splice-account-icon" aria-hidden="true">↗</span><img id="splice-avatar" alt="" hidden><span id="splice-account-label" class="sidebar-label">Entrar no Splice</span></button>
   </nav>
+  <div class="sidebar-footer"><button class="sidebar-link theme-toggle" id="theme" title="Tema claro"><span aria-hidden="true">☼</span><span id="theme-label" class="sidebar-label">Tema claro</span></button>
   <div class="sidebar-note"><span class="sidebar-note-dot"></span>Catálogo público Splice</div>
   <div class="sidebar-version" id="installed-version"></div>
+  </div>
 </aside>
 <main class="shell">
   <div id="notice" role="status"></div>
   <section id="library" class="catalog-section">
-    <header class="catalog-heading studio-heading"><div><h1 id="catalog-title">Início</h1><p>Encontre samples e packs do Splice.</p></div><button id="refresh-library" class="destination-button" type="button">↻ Atualizar</button></header>
-    <form id="search-form"><label class="catalog-search"><span aria-hidden="true">⌕</span><input id="filter" type="search" aria-label="Pesquisar no Splice" placeholder="Buscar vocal, 808, Oliver…" maxlength="120"></label><button class="destination-button">Buscar</button></form>
+    <header class="catalog-heading studio-heading"><h1 id="catalog-title">Início</h1>
+      <div class="catalog-query"><form id="search-form" role="search"><label class="catalog-search"><span aria-hidden="true">⌕</span><input id="filter" type="search" aria-label="Pesquisar no Splice" aria-controls="search-suggestions" placeholder="Buscar vocal, 808, Oliver…" maxlength="120" autocomplete="off"></label><button class="destination-button">Buscar</button></form>
+      <div id="search-suggestions" hidden aria-label="Sugestões de busca"></div></div>
+      <button id="refresh-library" class="destination-button" type="button">↻ Atualizar</button>
+    </header>
     <div id="home-genres" role="group" aria-label="Atalhos por gênero"></div>
     <section id="played-shelf" class="studio-shelf" hidden>
       <div class="shelf-heading"><h2>Tocados recentemente</h2></div>

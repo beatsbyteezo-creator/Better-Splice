@@ -1,4 +1,10 @@
-# Better Splice 1.3.15
+# Better Splice 1.3.16
+
+- Navegação agrupada, seletor de tema no rodapé e modo compacto com preferência salva.
+- Busca integrada ao cabeçalho, com sugestões de packs e samples enquanto você digita.
+- Capas em destaque maiores, controles refinados nos dois temas e respeito à preferência por movimento reduzido.
+
+## 1.3.15
 
 - Tema preto puro da tela inicial aos packs, filtros, busca, downloads, player e avisos.
 - Cabeçalho e busca com hierarquia mais clara, além de bordas mais discretas nos controles e cards.

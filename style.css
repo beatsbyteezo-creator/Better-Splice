@@ -500,3 +500,96 @@ body.studio .pack-description { display:-webkit-box; -webkit-box-orient:vertical
 .studio[data-theme="dark"] #update-meter::-webkit-progress-bar { background:#353535; }
 .studio[data-theme="dark"] .sweep-line::after { background:linear-gradient(90deg,transparent,#ddd,transparent); }
 .studio[data-theme="dark"] #update-meter::-webkit-progress-value { background:var(--studio-accent); }
+
+/* Catalog shell and search */
+body.studio[data-theme="light"] {
+  --studio-surface:#f2f2f2; --studio-muted:#555; --studio-menu-text:#171717;
+  --studio-border:#00000016; --catalog-panel:#fff; --catalog-hover:#e8e8e8;
+  background:#fafafa; color:#171717; color-scheme:light;
+}
+body.studio[data-theme="dark"] {
+  --catalog-panel:#131414; --catalog-hover:#242626;
+}
+.studio .app-layout { grid-template-columns:208px minmax(0,1fr); grid-template-rows:minmax(0,1fr); gap:22px; }
+.studio .app-layout > .app-sidebar { grid-area:1 / 1; }
+.studio .app-layout > .shell { grid-area:1 / 2; }
+.studio.sidebar-compact .app-layout { grid-template-columns:64px minmax(0,1fr); }
+.studio[data-theme] .app-sidebar {
+  display:flex; flex-direction:column; width:auto; height:auto; min-width:0;
+  margin:10px 0 22px; padding:10px; overflow:auto; scrollbar-width:none;
+  background:var(--catalog-panel); border:1px solid var(--studio-border); border-radius:16px;
+}
+.sidebar-top { display:flex; align-items:center; justify-content:space-between; gap:4px; }
+.studio .sidebar-brand { padding:0 4px; white-space:nowrap; }
+#sidebar-toggle {
+  display:grid; place-items:center; flex:0 0 32px; width:32px; height:34px;
+  border:0; color:inherit; background:transparent; border-radius:8px; cursor:pointer;
+}
+#sidebar-toggle:hover { background:var(--catalog-hover); }
+.studio .sidebar-navigation { display:grid; gap:3px; margin:14px 0; }
+.sidebar-group-label { margin:12px 8px 5px; color:var(--studio-muted); font-size:11px; font-weight:700; }
+.studio[data-theme] .sidebar-link { position:relative; width:100%; font-size:13px; min-height:40px; border-radius:8px; justify-content:flex-start; }
+.studio[data-theme] .sidebar-link:hover,.studio[data-theme] .sidebar-link.is-active { background:var(--catalog-hover); }
+.studio .sidebar-link.is-active::before { content:""; position:absolute; inset:10px auto 10px 0; width:2px; background:var(--studio-accent); border-radius:2px; }
+.sidebar-footer { margin-top:auto; }
+.studio .sidebar-version { margin:10px 8px 2px; padding:0; }
+.sidebar-compact :is(.sidebar-group-label,.sidebar-version,.sidebar-brand) { display:none; }
+.sidebar-compact .sidebar-top { justify-content:center; }
+.studio.sidebar-compact .sidebar-link { justify-content:center; padding-inline:0; }
+.sidebar-compact .sidebar-label {
+  position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap;
+}
+.studio[data-theme] .studio-heading {
+  position:relative; z-index:5; display:grid; grid-template-columns:auto minmax(0,1fr) auto;
+  align-items:center; gap:16px; margin:0 0 16px; padding:14px 16px;
+  background:var(--catalog-panel); border:1px solid var(--studio-border); border-radius:16px;
+}
+.studio[data-theme] .studio-heading h1 { margin:0; font-size:clamp(24px,2.4vw,36px); line-height:1.1; letter-spacing:-.04em; }
+.catalog-query { position:relative; min-width:0; }
+.studio[data-theme] #search-form { margin:0; background:var(--studio-surface); padding:4px; border-radius:10px; }
+.studio[data-theme] #search-form > button { min-height:36px; border-radius:7px; }
+.studio[data-theme] #refresh-library { min-height:38px; padding-inline:12px; border:0; }
+#search-suggestions {
+  position:absolute; inset:calc(100% + 8px) 0 auto; z-index:10; max-height:min(55vh,380px); overflow:auto;
+  padding:8px; border:1px solid var(--studio-border); border-radius:12px;
+  background:var(--catalog-panel); color:var(--studio-menu-text); box-shadow:0 12px 26px #0004;
+}
+#search-suggestions h2 { margin:6px 8px; color:var(--studio-muted); font-size:12px; }
+.suggestion-result {
+  display:block; width:100%; overflow:hidden; padding:8px; border:0; border-radius:6px;
+  text-overflow:ellipsis; white-space:nowrap; background:transparent; color:inherit; text-align:left; cursor:pointer;
+}
+.suggestion-result:is(:hover,:focus-visible) { background:var(--catalog-hover); }
+.studio .recent-list { scrollbar-width:none; }
+.studio #shelf { grid-auto-columns:clamp(156px,19vw,256px); }
+.studio .catalog-card:is(:hover,:focus-within) { transform:none; box-shadow:none; }
+.studio .catalog-card .catalog-cover { transition:none; transform:none; }
+.studio .catalog-card { transition:background-color .16s ease; }
+.studio .catalog-pack-title { font-weight:750; letter-spacing:-.02em; }
+.studio .catalog-cover-button:focus-visible { outline:2px solid var(--studio-accent); outline-offset:-3px; }
+.studio .catalog-pack-preview { width:34px; background:#151515; color:white; }
+.studio[data-theme="light"] :is(.pack-panel,.sample,.local-record) { background:#fff; color:#171717; box-shadow:none; }
+.studio[data-theme="light"] :is(.sample:hover,.sample.is-playing) { background:#ececec; }
+
+@media (max-width:900px) {
+  .studio .app-layout { grid-template-columns:168px minmax(0,1fr); gap:12px; }
+  .studio[data-theme] .studio-heading { grid-template-columns:minmax(0,1fr) auto; gap:8px; }
+  .studio .catalog-query { grid-row:2; grid-column:1 / -1; }
+}
+@media (max-width:640px) {
+  .studio :is(.app-layout,.shell) { padding-inline:6px; }
+  .studio .app-layout,.studio.sidebar-compact .app-layout { grid-template-columns:50px minmax(0,1fr); gap:4px; }
+  .studio[data-theme] .app-sidebar { padding:4px; }
+  .studio .sidebar-top { justify-content:center; }
+  .studio :is(.sidebar-group-label,.sidebar-version,.sidebar-brand) { display:none; }
+  .studio .sidebar-link { justify-content:center; padding-inline:0; }
+  .studio .sidebar-label { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
+  .studio[data-theme] .studio-heading { padding:8px; }
+}
+.studio.motion-paused :is(.sweep-line,.is-wave-loading,.catalog-skeleton-cover),
+.studio.motion-paused .sweep-line::after,
+.studio .catalog-skeleton-cover[data-offscreen],
+.studio .sweep-line[data-offscreen]::after { animation-play-state:paused; }
+@media (prefers-reduced-motion:reduce) {
+  .studio :is(.catalog-card,.catalog-pack-preview,.catalog-skeleton-cover) { animation:none; transition:none; }
+}

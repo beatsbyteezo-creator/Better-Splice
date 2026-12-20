@@ -171,7 +171,12 @@ function show(name, active) {
   activeView = name;
   activeSidebar = active;
   for (const id of ['library','details','preferences','favorites-view']) $('#' + id).hidden = id !== name;
-  for (const id of ['home','browse','new-releases','settings','favorites']) $('#' + id).classList.toggle('is-active', id === active);
+  for (const id of ['home','browse','new-releases','settings','favorites']) {
+    const link = $('#' + id);
+    link.classList.toggle('is-active',id === active);
+    if (id === active) link.setAttribute('aria-current','page');
+    else link.removeAttribute('aria-current');
+  }
   if (name === 'library') $('#catalog-title').textContent = $('#' + active).lastChild.textContent;
   $('#home-genres').hidden = active !== 'home';
   $('#favorite-shelf').hidden = active !== 'home' || !library.favorites.length;
@@ -1547,10 +1552,26 @@ $('#open-folder').onclick = async () => {
 function setTheme(theme) {
   document.body.dataset.theme = theme;
   $('#theme-label').textContent = theme === 'light' ? 'Tema escuro' : 'Tema claro';
+  $('#theme').title = $('#theme-label').textContent;
   dockWave?.redraw();
   for (const row of document.querySelectorAll('.sample-waveform')) row.realWave?.redraw();
 }
 setTheme('dark');
+const sidebarToggle = $('#sidebar-toggle');
+function setSidebarCompact(compact) {
+  document.body.classList.toggle('sidebar-compact',compact);
+  sidebarToggle.setAttribute('aria-pressed',String(compact));
+  sidebarToggle.title = compact ? 'Expandir menu' : 'Recolher menu';
+  sidebarToggle.setAttribute('aria-label',sidebarToggle.title);
+}
+let sidebarChanged = false;
+sidebarToggle.onclick = async () => {
+  const compact = sidebarToggle.getAttribute('aria-pressed') !== 'true';
+  sidebarChanged = true;
+  setSidebarCompact(compact);
+  try { await api('sidebar',{method:'POST',body:JSON.stringify({compact})}); }
+  catch (error) { notice(error.message); }
+};
 function updateWindowControls(maximized) {
   if (typeof maximized !== 'boolean') return;
   const control = $('#window-maximize');
@@ -1609,6 +1630,7 @@ async function applySpliceAccess(access, announce) {
   const avatar = $('#splice-avatar');
   const connected = Boolean(access.signedIn || expanded.length || access.avatar);
   $('#splice-account-label').textContent = connected ? 'Minha conta' : 'Entrar no Splice';
+  $('#splice-account').title = $('#splice-account-label').textContent;
   avatar.hidden = !access.avatar;
   $('#splice-account-icon').hidden = Boolean(access.avatar);
   if (access.avatar) avatar.src = access.avatar;
@@ -1668,7 +1690,61 @@ $('#refresh-library').onclick = () => {
   const page = searchTerm && searchMode === 'samples' ? samplePage : catalogKey === key ? current.page : 1;
   runSearch(page,true);
 };
-$('#search-form').onsubmit = event => { event.preventDefault(); searchTerm = $('#filter').value.trim(); runSearch(); };
+const suggestionMenu = $('#search-suggestions');
+const searchField = $('#filter');
+let suggestionTimer;
+let suggestionRequest;
+function closeSuggestions() {
+  clearTimeout(suggestionTimer);
+  suggestionRequest?.abort();
+  suggestionMenu.hidden = true;
+}
+function submitSearch(term,mode) {
+  closeSuggestions();
+  searchField.value = searchTerm = term;
+  if (mode) setSearchMode(mode);
+  runSearch();
+}
+$('#search-form').onsubmit = event => { event.preventDefault(); submitSearch(searchField.value.trim()); };
+searchField.addEventListener('input',() => {
+  closeSuggestions();
+  const q = searchField.value.trim();
+  if (q.length < 2) return;
+  suggestionTimer = setTimeout(async () => {
+    const controller = new AbortController();
+    suggestionRequest = controller;
+    const options = {signal:controller.signal};
+    const [packs,samples] = await Promise.allSettled([
+      api('packs?' + new URLSearchParams({q,page:1}),options),
+      api('search-samples?' + new URLSearchParams({q,page:1,probe:0}),options)
+    ]);
+    if (controller.signal.aborted || activeView !== 'library') return;
+    const groups = [];
+    for (const [title,records,action] of [
+      ['Packs',packs.value?.packs,pack => { searchField.focus(); closeSuggestions(); openPack(pack); }],
+      ['Samples',samples.value?.files,sample => { searchField.focus(); submitSearch(sample.name.replace(/\.[^.]+$/,''),'samples'); }]
+    ]) {
+      if (!records?.length) continue;
+      const group = item('section');
+      group.append(item('h2',title));
+      for (const record of records.slice(0,3)) group.append(button(record.name,() => action(record),'suggestion-result'));
+      groups.push(group);
+    }
+    suggestionMenu.replaceChildren(...groups);
+    suggestionMenu.hidden = !groups.length;
+  },300);
+});
+$('.catalog-query').addEventListener('focusout',event => {
+  if (!event.currentTarget.contains(event.relatedTarget)) closeSuggestions();
+});
+$('.catalog-query').addEventListener('keydown',event => {
+  if (suggestionMenu.hidden) return;
+  if (event.key === 'Escape') { event.preventDefault(); searchField.focus(); closeSuggestions(); }
+  if (event.key === 'ArrowDown' && event.target === searchField) {
+    event.preventDefault();
+    suggestionMenu.querySelector('button')?.focus();
+  }
+});
 const shelfPositions = new WeakMap();
 function updateShelfControls(shelf) {
   const remaining = shelf.scrollWidth - shelf.clientWidth - shelf.scrollLeft;
@@ -1704,8 +1780,35 @@ for (const control of document.querySelectorAll('[data-shelf]')) control.onclick
   const target = wrapped ? (direction < 0 ? last : 0) : Math.max(0,Math.min(last,index + direction * 5));
   const next = offsets[target];
   shelfPositions.set(shelf,next);
-  shelf.scrollTo({left:next,behavior:wrapped || matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'});
+  const instant = wrapped || document.hidden || matchMedia('(prefers-reduced-motion: reduce)').matches;
+  shelf.scrollTo({left:next,behavior:instant ? 'instant' : 'smooth'});
 };
+function updateMotionState() {
+  document.body.classList.toggle('motion-paused',document.hidden || !document.hasFocus());
+}
+for (const event of ['focus','blur']) window.addEventListener(event,updateMotionState);
+document.addEventListener('visibilitychange',updateMotionState);
+updateMotionState();
+const visibleMotion = new IntersectionObserver(entries => {
+  for (const entry of entries) entry.target.toggleAttribute('data-offscreen',!entry.isIntersecting);
+});
+const motionSelectors = '.sweep-line,.catalog-skeleton-cover';
+function observeMotion(node) {
+  if (!(node instanceof Element)) return;
+  if (node.matches(motionSelectors)) visibleMotion.observe(node);
+  for (const child of node.querySelectorAll(motionSelectors)) visibleMotion.observe(child);
+}
+observeMotion(document.body);
+new MutationObserver(records => {
+  for (const record of records) {
+    for (const node of record.addedNodes) observeMotion(node);
+    for (const node of record.removedNodes) {
+      if (!(node instanceof Element) || node.isConnected) continue;
+      if (node.matches(motionSelectors)) visibleMotion.unobserve(node);
+      for (const child of node.querySelectorAll(motionSelectors)) visibleMotion.unobserve(child);
+    }
+  }
+}).observe(document.body,{childList:true,subtree:true});
 window.addEventListener('keydown',event => {
   if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'k') return;
   event.preventDefault();
@@ -1747,6 +1850,7 @@ for (const mode of ['samples','packs']) $('#search-' + mode).onclick = () => {
 };
 api('settings').then(data => {
   if (!$('#folder').textContent) updateFolder(data.folder);
+  if (!sidebarChanged) setSidebarCompact(data.sidebarCompact === true);
 }).catch(error => notice(error.message));
 api('library').then(state => {
   applyLibrary(state);
