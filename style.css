@@ -639,3 +639,25 @@ body.studio[data-theme="dark"] {
 @keyframes intro-slide { from { transform:rotate(-110deg); } to { transform:translateX(54%) rotate(50deg); } }
 @keyframes intro-shift { from { transform:rotate(-6deg); } to { transform:translateX(-27%); } }
 @media (prefers-reduced-motion:reduce) { #startup { display:none; } }
+
+#update-card[data-presentation="required"] { width:min(560px,calc(100vw - 36px)); padding:30px; }
+#update-card .intro-art { flex:0 0 74px; margin:0 40px 0 0; animation:none; }
+#update-card .intro-vinyl { animation:none; transform:translateX(54%) rotate(50deg); }
+#update-card .intro-sleeve::before,#update-card .intro-sleeve::after { content:none; }
+#update-card[data-presentation="notice"] .intro-art { display:none; }
+#update-card .update-heading { gap:24px; }
+#update-card #update-version { margin:0 0 6px; font-size:13px; font-weight:650; color:var(--studio-accent); }
+#update-card[data-presentation="required"] h2 { font-size:clamp(22px,3vw,28px); letter-spacing:-.035em; }
+#update-card #update-requirement { font-size:14px; margin:16px 0 0; color:var(--studio-muted); }
+#update-card #update-notes {
+  padding:16px 18px; margin:18px 0 6px; background:#8881; border-radius:12px;
+  color:inherit; line-height:1.65; font-size:14px;
+}
+#update-notes::before { content:"O que mudou"; display:block; font-weight:750; margin-bottom:7px; }
+#update-card #update-start { width:100%; min-height:44px; font-size:14px; }
+#update-progress { margin-top:20px; }
+#update-card #update-progress > div { font-size:14px; }
+#update-card #update-meter { margin-top:10px; display:block; }
+#update-card[data-status="error"] #update-phase { color:#ffac9e; }
+.studio[data-theme="light"] #update-card[data-status="error"] #update-phase { color:#982d21; }
+@media (max-width:480px) { #update-card .intro-art { display:none; } }

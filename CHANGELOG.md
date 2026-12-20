@@ -1,4 +1,10 @@
-# Better Splice 1.3.17
+# Better Splice 1.3.18
+
+- O X encerra o app. Ao abrir novamente, você vê a intro do vinil.
+- A janela abre maximizada desde o início da animação.
+- A tela de atualização mostra a versão instalada, a nova versão e as novidades desta edição.
+
+## 1.3.17
 
 - A nova abertura com vinil e forma de onda acompanha o carregamento do catálogo. Clique ou pressione uma tecla para pular.
 - A barra lateral fica mais perto da borda e o cabeçalho se alinha ao topo do menu.

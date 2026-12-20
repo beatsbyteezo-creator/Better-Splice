@@ -1,4 +1,4 @@
-const { app, BrowserWindow, dialog, shell, ipcMain, session, Tray, Menu, nativeImage } = require('electron');
+const { app, BrowserWindow, dialog, shell, ipcMain, session, nativeImage } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs/promises');
 const { startServer } = require('./server.cjs');
@@ -9,8 +9,6 @@ let backend;
 let updater;
 let signInWindow;
 let signInReady = false;
-let tray;
-let quitting = false;
 let catalogSession;
 let accountRefresh;
 const splicePartition = 'persist:better-splice-catalog';
@@ -270,26 +268,9 @@ if (!app.requestSingleInstanceLock()) {
       show: false,
       webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, preload: path.join(__dirname, 'preload.cjs') }
     });
-    try {
-      tray = new Tray(appIcon);
-      tray.setToolTip('Better Splice');
-      tray.setContextMenu(Menu.buildFromTemplate([
-        {label:'Abrir Better Splice',click:restoreWindow},
-        {type:'separator'},
-        {label:'Sair',click:() => app.quit()}
-      ]));
-      tray.on('click',restoreWindow);
-    } catch (error) {
-      console.error('Bandeja do Better Splice:',error.message);
-    }
-    window.on('close',event => {
-      if (quitting || !tray || tray.isDestroyed()) return;
-      event.preventDefault();
-      if (signInWindow && !signInWindow.isDestroyed()) signInWindow.hide();
-      window.webContents.send('pause-window-audio');
-      window.hide();
+    window.on('close',() => {
+      if (signInWindow && !signInWindow.isDestroyed()) signInWindow.destroy();
     });
-    window.on('session-end',() => { quitting = true; });
     ipcMain.handle('choose-download-folder', async event => {
       if (event.sender !== window?.webContents || event.senderFrame !== window.webContents.mainFrame) return null;
       const result = await dialog.showOpenDialog(window, {
@@ -307,7 +288,7 @@ if (!app.requestSingleInstanceLock()) {
       ['start-update',() => updater.start()],
       ['window-command',(event,command) => {
         if (command === 'minimize') window.minimize();
-        if (command === 'close') window.close();
+        if (command === 'close') return app.quit();
         if (command === 'toggle-maximize') {
           if (window.isFullScreen()) window.setFullScreen(false);
           else if (window.isMaximized()) window.unmaximize();
@@ -363,11 +344,9 @@ if (!app.requestSingleInstanceLock()) {
     });
     window.once('closed', () => { window = undefined; });
     updater = createUpdater(() => window);
+    window.maximize();
     await window.loadURL(backend.url + '/');
-    if (window) {
-      window.show();
-      window.maximize();
-    }
+    if (window) window.show();
   }).catch(error => {
     dialog.showErrorBox('Better Splice', 'Não foi possível abrir o app. ' + error.message);
     app.quit();
@@ -375,8 +354,6 @@ if (!app.requestSingleInstanceLock()) {
 
   app.on('window-all-closed', () => app.quit());
   app.on('before-quit', () => {
-    quitting = true;
-    if (tray && !tray.isDestroyed()) tray.destroy();
     updater?.close();
     backend?.close();
   });

@@ -884,21 +884,6 @@ function playPackPreview(pack) {
   const preview = {id:pack.id,name:pack.name,reference:pack.reference,packPreview:true};
   playSample(preview,pack,[preview]);
 }
-window.betterSplice?.onWindowAudioPause(() => {
-  if (sampleRequest && !sampleObjectUrl) {
-    sampleRequest.abort();
-    $('#bottom-player-subtitle').textContent = playingSample.packName || playerPack.name;
-    dock.classList.remove('is-buffering');
-  }
-  if (packRequest && !packObjectUrl) {
-    resetPackAudio();
-    waveLoading = false;
-    paintPlayerWave();
-    document.getElementById('bottom-player-subtitle').textContent = 'Prévia do pack · ' + playerPack.maker;
-    dock.classList.remove('is-buffering');
-  }
-  audio.pause();
-});
 function skip(delta) {
   const index = playerSamples.findIndex(sample => sample.id === playingSample?.id);
   const next = playerSamples[index + delta];

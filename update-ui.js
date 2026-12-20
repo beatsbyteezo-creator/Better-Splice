@@ -8,7 +8,17 @@
   function noteText(notes) {
     const raw = Array.isArray(notes) ? notes.map(entry => entry.note || '').join('\n') : String(notes || '');
     const document = new DOMParser().parseFromString(raw.replace(/<\/(?:p|li|h[1-6])>/gi,'\n$&'),'text/html');
-    return document.body.textContent.trim().slice(0,3000);
+    const lines = document.body.textContent.trim().split(/\r?\n/);
+    const notesOnly = [];
+    for (const line of lines) {
+      const text = line.trim();
+      if (/^#{0,3}\s*(?:Better Splice\s+)?v?\d+\.\d+\.\d+/i.test(text)) {
+        if (notesOnly.length) break;
+        continue;
+      }
+      if (text) notesOnly.push(text.replace(/^[-*]\s+/,'').replaceAll('**',''));
+    }
+    return notesOnly.join('\n').slice(0,3000);
   }
   function render(state) {
     if (!state) return;
@@ -36,8 +46,14 @@
     byId('update-title').textContent = required ? 'Atualização obrigatória' : 'Atualização disponível';
     byId('update-requirement').hidden = !required;
     byId('update-notes').hidden = !required;
-    byId('update-version').textContent = 'Versão ' + version;
-    byId('update-notes').textContent = noteText(state.notes) || 'Uma nova versão do Better Splice está disponível.';
+    byId('update-version').textContent = 'Better Splice  ·  ' + state.currentVersion + ' → ' + version;
+    const notes = byId('update-notes');
+    if (notes.dataset.version !== version) {
+      notes.dataset.version = version;
+      notes.textContent = noteText(state.notes);
+    }
+    notes.hidden = !required || !notes.textContent;
+    card.dataset.status = status;
     byId('update-progress').hidden = !busy && status !== 'error';
     byId('update-phase').textContent = status === 'installing' ? 'Instalando e reiniciando o app…'
       : status === 'preparing' ? 'Preparando atualização…'
@@ -62,6 +78,8 @@
       if (seen !== statusEvents) return;
       byId('update-progress').hidden = false;
       byId('update-phase').textContent = 'Não foi possível iniciar a atualização. Tente novamente.';
+      card.dataset.status = 'error';
+      start.textContent = 'Tentar novamente';
       start.disabled = false;
     }
   };
